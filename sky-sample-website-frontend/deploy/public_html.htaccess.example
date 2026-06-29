@@ -1,0 +1,16 @@
+# OPTIONAL: place in public_html/.htaccess (one level ABOVE pos/)
+# Use only if https://finance.skytechsl.com/pos/ itself returns 404.
+# Merge with existing rules — do not replace blindly.
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Force trailing slash on /pos
+    RewriteRule ^pos$ /pos/ [R=301,L]
+
+    # If request is under /pos/ and not a real file, serve the SPA
+    RewriteCond %{REQUEST_URI} ^/pos/
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^pos/(.*)$ /pos/index.html [L]
+</IfModule>
