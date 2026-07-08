@@ -77,6 +77,11 @@ class SubscriptionService
             ? (float) $data['amount']
             : (float) $subscription->monthly_charge;
 
+        $monthlyCharge = round((float) $subscription->monthly_charge, 2);
+        if ($amount < $monthlyCharge) {
+            throw new Exception('Payment amount must be at least Rs '.number_format($monthlyCharge, 2).'.');
+        }
+
         $cardNumber = preg_replace('/\D/', '', (string) ($data['card_number'] ?? ''));
         if (strlen($cardNumber) < 4) {
             throw new Exception('Enter a valid card number.');

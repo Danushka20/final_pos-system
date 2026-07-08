@@ -40,6 +40,9 @@ class AuthController extends Controller
             ]);
 
             $user = $this->userService->register($validated);
+            if (UserSchema::hasCompanyIdColumn() && !UserSchema::companyIdFor($user)) {
+                $this->companySettingService->provisionOwnedCompanyForUser($user->fresh());
+            }
             $this->activityLogService->logRegistration($user->id, $validated);
 
             return response()->json([

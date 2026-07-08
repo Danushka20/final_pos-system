@@ -27,6 +27,21 @@ export interface SaleLineItem {
   secondary_uom_qty?: number | null;
   additional_details?: string | null;
   purchase_price?: number | null;
+  sold_qty?: number;
+  returned_qty?: number;
+}
+
+export interface SaleReturnQtySummary {
+  sold_qty: number;
+  returned_qty: number;
+  remaining_qty: number;
+  lines?: {
+    item_number?: string | null;
+    description: string;
+    sold_qty: number;
+    returned_qty: number;
+    remaining_qty: number;
+  }[];
 }
 
 export interface Sale {
@@ -41,6 +56,12 @@ export interface Sale {
   sales_id: string;
   customer_id: number | null;
   customer_name: string | null;
+  returned_from_sale_id?: number | null;
+  has_return?: boolean;
+  has_partial_return?: boolean;
+  return_status?: "none" | "partial" | "full";
+  remaining_return_items?: SaleLineItem[];
+  return_qty_summary?: SaleReturnQtySummary;
   sub_total: number;
   discount: number;
   vat_amount?: number;
@@ -64,9 +85,12 @@ export interface Sale {
 
 export interface SalesListResponse {
   sales: Sale[];
+  returned_sale_ids?: number[];
   summary: {
     total_orders: number;
     total_sales_amount: number;
+    total_returns_amount?: number;
+    net_sales_amount?: number;
     hold_orders_count?: number;
   };
   transaction_types: string[];
@@ -202,6 +226,7 @@ export type SalePayload = {
   sales_id: string;
   customer_id?: number | null;
   customer_name?: string | null;
+  returned_from_sale_id?: number | null;
   sub_total?: number;
   discount?: number;
   vat_amount?: number;
@@ -227,7 +252,8 @@ export async function getSales(
   location?: string,
   dateFrom?: string,
   dateTo?: string,
-  orderStatus?: OrderStatus | "all"
+  orderStatus?: OrderStatus | "all",
+  customerId?: number | null
 ): Promise<SalesListResponse> {
   const res = await axios.get("/api/sales", {
     params: {
@@ -238,13 +264,17 @@ export async function getSales(
       ...(orderStatus && orderStatus !== "all" ? { order_status: orderStatus } : {}),
       ...(dateFrom ? { date_from: dateFrom } : {}),
       ...(dateTo ? { date_to: dateTo } : {}),
+      ...(customerId ? { customer_id: customerId } : {}),
     },
   });
   return {
     sales: res.data.data,
+    returned_sale_ids: res.data.returned_sale_ids ?? [],
     summary: res.data.summary ?? {
       total_orders: 0,
       total_sales_amount: 0,
+      total_returns_amount: 0,
+      net_sales_amount: 0,
       hold_orders_count: 0,
     },
     transaction_types: res.data.filters?.transaction_types ?? ["1001"],

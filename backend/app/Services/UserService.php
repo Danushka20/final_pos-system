@@ -96,6 +96,16 @@ class UserService
         return $user;
     }
 
+    public function getUserByIdForCompany(int $id, int $companyId)
+    {
+        $user = $this->userRepository->getByIdForCompany($id, $companyId);
+        if (!$user) {
+            throw new Exception('User not found');
+        }
+
+        return $user;
+    }
+
     /**
      * Update user
      */
@@ -146,6 +156,11 @@ class UserService
     public function searchUsers(string $query, int $perPage = 15)
     {
         return $this->userRepository->search($query, $perPage);
+    }
+
+    public function searchUsersForCompany(string $query, int $companyId, int $perPage = 15)
+    {
+        return $this->userRepository->searchForCompany($query, $companyId, $perPage);
     }
 
     /**

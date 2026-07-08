@@ -38,12 +38,14 @@ use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RepairController;
 use Illuminate\Support\Facades\Route;
 
-// Public routes
-Route::post('/auth/register', [AuthController::class, 'register']);
-Route::post('/auth/login', [AuthController::class, 'login']);
+// Public routes (rate-limited)
+Route::middleware('throttle:10,1')->group(function () {
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/login', [AuthController::class, 'login']);
+});
 
 // Protected routes (require authentication)
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'throttle:120,1'])->group(function () {
     // Auth routes (always available)
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/profile', [AuthController::class, 'profile']);
@@ -232,6 +234,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/customers/{id}', [CustomerController::class, 'show']);
         Route::post('/customers', [CustomerController::class, 'store']);
         Route::put('/customers/{id}', [CustomerController::class, 'update']);
+        Route::post('/customers/{id}/receive-payment', [CustomerController::class, 'receivePayment']);
         Route::delete('/customers/{id}', [CustomerController::class, 'destroy']);
 
         // Repair

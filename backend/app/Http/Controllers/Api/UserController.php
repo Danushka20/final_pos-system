@@ -46,7 +46,8 @@ class UserController extends Controller
     {
         try {
             $this->assertCanManageUsers($request);
-            $user = $this->userService->getUserById($id);
+            $company = $this->companySettingService->getCompanyForUser($request->user());
+            $user = $this->userService->getUserByIdForCompany((int) $id, (int) $company->id);
 
             return response()->json([
                 'success' => true,
@@ -85,7 +86,7 @@ class UserController extends Controller
             ) {
                 $user->update(['company_id' => $company->id]);
             }
-            $this->activityLogService->logUserCreation($user->id, $validated);
+            $this->activityLogService->logUserCreation($user->id, $this->stripSensitive($validated));
 
             return response()->json([
                 'success' => true,
@@ -114,11 +115,12 @@ class UserController extends Controller
 
             $validated = array_filter($validated, fn ($value) => $value !== null && $value !== '');
 
-            $oldUser = $this->userService->getUserById($id);
-            $oldData = $oldUser->toArray();
+            $company = $this->companySettingService->getCompanyForUser($request->user());
+            $oldUser = $this->userService->getUserByIdForCompany((int) $id, (int) $company->id);
+            $oldData = $this->stripSensitive($oldUser->toArray());
 
-            $user = $this->userService->updateUser($id, $validated);
-            $this->activityLogService->logUserUpdate($id, $oldData, $validated);
+            $user = $this->userService->updateUser((int) $id, $validated);
+            $this->activityLogService->logUserUpdate((int) $id, $oldData, $this->stripSensitive($validated));
 
             return response()->json([
                 'success' => true,
@@ -142,9 +144,10 @@ class UserController extends Controller
                 ], 400);
             }
 
-            $user = $this->userService->getUserById($id);
-            $this->userService->deleteUser($id);
-            $this->activityLogService->logUserDeletion($id, $user->name);
+            $company = $this->companySettingService->getCompanyForUser($request->user());
+            $user = $this->userService->getUserByIdForCompany((int) $id, (int) $company->id);
+            $this->userService->deleteUser((int) $id);
+            $this->activityLogService->logUserDeletion((int) $id, $user->name);
 
             return response()->json([
                 'success' => true,
@@ -166,7 +169,12 @@ class UserController extends Controller
             ]);
 
             $perPage = $validated['per_page'] ?? 15;
-            $users = $this->userService->searchUsers($validated['query'], $perPage);
+            $company = $this->companySettingService->getCompanyForUser($request->user());
+            $users = $this->userService->searchUsersForCompany(
+                $validated['query'],
+                (int) $company->id,
+                $perPage
+            );
 
             return response()->json([
                 'success' => true,
@@ -185,9 +193,12 @@ class UserController extends Controller
             $validated = $request->validate([
                 'new_password' => 'required|string|min:8',
             ]);
-            $this->activityLogService->logPasswordReset($id, Auth::id());
 
-            $user = $this->userService->resetPassword($id, $validated['new_password']);
+            $company = $this->companySettingService->getCompanyForUser($request->user());
+            $this->userService->getUserByIdForCompany((int) $id, (int) $company->id);
+            $this->activityLogService->logPasswordReset((int) $id, Auth::id());
+
+            $user = $this->userService->resetPassword((int) $id, $validated['new_password']);
 
             return response()->json([
                 'success' => true,
@@ -204,6 +215,17 @@ class UserController extends Controller
         if (!$this->permissionService->canManageUsers($request->user())) {
             throw new \Exception('You do not have permission to manage users.');
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function stripSensitive(array $data): array
+    {
+        unset($data['password'], $data['new_password'], $data['old_password']);
+
+        return $data;
     }
 
     private function errorResponse(\Exception $e, int $status = 400)

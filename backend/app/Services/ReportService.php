@@ -252,13 +252,15 @@ class ReportService
                             $sub->whereRaw('LOWER(COALESCE(receipt_type, "")) != ?', ['return'])
                                 ->orWhereNull('receipt_type');
                         });
+                })->orWhere(function ($purchaseRefund) {
+                    $purchaseRefund->where('source_type', PaymentService::SOURCE_PURCHASE)
+                        ->whereRaw('LOWER(COALESCE(receipt_type, "")) = ?', ['return']);
                 })->orWhere(function ($sub) {
                     $sub->whereNull('source_type')
                         ->whereIn('receipt_type', ['Sale', 'Advance', 'Credit Note']);
                 });
             })
             ->whereNotIn('source_type', [
-                PaymentService::SOURCE_PURCHASE,
                 PaymentService::SOURCE_EXPENSE,
                 PaymentService::SOURCE_SALARY,
             ]);
@@ -272,11 +274,14 @@ class ReportService
     private function outgoingPaymentsQuery(array $ctx): Builder
     {
         return $this->paymentsInPeriodQuery($ctx)->where(function ($q) {
-            $q->whereIn('source_type', [
-                PaymentService::SOURCE_PURCHASE,
-                PaymentService::SOURCE_EXPENSE,
-                PaymentService::SOURCE_SALARY,
-            ])
+            $q->where(function ($paidOut) {
+                $paidOut->where('source_type', PaymentService::SOURCE_PURCHASE)
+                    ->where(function ($sub) {
+                        $sub->whereRaw('LOWER(COALESCE(receipt_type, "")) != ?', ['return'])
+                            ->orWhereNull('receipt_type');
+                    });
+            })
+                ->orWhereIn('source_type', [PaymentService::SOURCE_EXPENSE, PaymentService::SOURCE_SALARY])
                 ->orWhereIn('receipt_type', ['Purchase', 'Salary', 'Expense'])
                 ->orWhere(function ($sub) {
                     $sub->where('source_type', PaymentService::SOURCE_SALE)
@@ -1488,8 +1493,13 @@ class ReportService
         $cashPaidOut = round((float) $this->outgoingPaymentsQuery($ctx)
             ->where('payment_method', 'like', '%cash%')
             ->sum('paid_amount'), 2);
+        $cashPurchaseReturns = round((float) $this->incomingPaymentsQuery($ctx)
+            ->where('source_type', PaymentService::SOURCE_PURCHASE)
+            ->whereRaw('LOWER(COALESCE(receipt_type, "")) = ?', ['return'])
+            ->where('payment_method', 'like', '%cash%')
+            ->sum('paid_amount'), 2);
 
-        $net = round($cashSales - $cashExpenses - $cashPaidOut, 2);
+        $net = round($cashSales - $cashExpenses - $cashPaidOut + $cashPurchaseReturns, 2);
 
         return $this->reportPayload(
             $ctx,
@@ -1502,6 +1512,7 @@ class ReportService
                 ['item' => 'Cash Sales (Income)', 'amount' => $cashSales],
                 ['item' => 'Cash Expenses', 'amount' => -$cashExpenses],
                 ['item' => 'Cash Paid Out (Purchase/Supplier)', 'amount' => -$cashPaidOut],
+                ['item' => 'Cash Purchase Returns (Refund In)', 'amount' => $cashPurchaseReturns],
                 ['item' => 'Estimated Cash in Hand', 'amount' => $net],
             ],
             [['label' => 'Net Cash Position', 'value' => $net]],

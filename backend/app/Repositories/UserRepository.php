@@ -45,6 +45,50 @@ class UserRepository implements UserRepositoryInterface
         return User::with('roleModel')->find($id);
     }
 
+    public function getByIdForCompany(int $id, int $companyId)
+    {
+        $query = User::with('roleModel')->where('id', $id);
+
+        if (UserSchema::hasCompanyIdColumn()) {
+            $ownerUserIds = Company::where('id', $companyId)
+                ->whereNotNull('user_id')
+                ->pluck('user_id');
+
+            $query->where(function ($q) use ($companyId, $ownerUserIds) {
+                $q->where('company_id', $companyId);
+                if ($ownerUserIds->isNotEmpty()) {
+                    $q->orWhereIn('id', $ownerUserIds);
+                }
+            });
+        }
+
+        return $query->first();
+    }
+
+    public function searchForCompany(string $queryText, int $companyId, int $perPage = 15)
+    {
+        $base = User::with('roleModel');
+
+        if (UserSchema::hasCompanyIdColumn()) {
+            $ownerUserIds = Company::where('id', $companyId)
+                ->whereNotNull('user_id')
+                ->pluck('user_id');
+
+            $base->where(function ($q) use ($companyId, $ownerUserIds) {
+                $q->where('company_id', $companyId);
+                if ($ownerUserIds->isNotEmpty()) {
+                    $q->orWhereIn('id', $ownerUserIds);
+                }
+            });
+        }
+
+        return $base->where(function ($q) use ($queryText) {
+            $q->where('name', 'like', "%{$queryText}%")
+                ->orWhere('email', 'like', "%{$queryText}%")
+                ->orWhere('phone', 'like', "%{$queryText}%");
+        })->paginate($perPage);
+    }
+
     /**
      * Get user by email
      */

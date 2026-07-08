@@ -43,7 +43,6 @@ import ItemInventoryActionDialogs, { type ItemActionDialogKind } from "./ItemInv
 import { ItemExpiryChip } from "./ItemExpiryChip";
 import InventoryStockQtyCell from "./InventoryStockQtyCell";
 import { formatItemQty, filterItemsByExpiry, isItemExpired, type ExpiryFilter } from "./itemInventoryUtils";
-import { formatPricePerUom } from "../sales/posSaleUom";
 
 const ITEMS_BASE = "/pos/items";
 
@@ -322,7 +321,7 @@ const InventoryDashboard: React.FC = () => {
                         setPurchaseInput(String(item.purchase_price ?? 0));
                       }}
                     >
-                      {formatPricePerUom(item.purchase_price ?? 0, item.uom)}
+                      {formatDashboardRs(item.purchase_price ?? 0)}
                     </Typography>
                   )}
                 </TableCell>

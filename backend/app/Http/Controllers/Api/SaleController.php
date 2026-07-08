@@ -20,6 +20,7 @@ class SaleController extends Controller
             $dateFrom = $request->query('date_from');
             $dateTo = $request->query('date_to');
             $orderStatus = $request->query('order_status');
+            $customerId = $request->query('customer_id');
 
             $result = $this->saleService->getAllForUser(
                 $request->user(),
@@ -28,11 +29,13 @@ class SaleController extends Controller
                 is_string($dateFrom) ? $dateFrom : null,
                 is_string($dateTo) ? $dateTo : null,
                 is_string($orderStatus) ? $orderStatus : null,
+                is_numeric($customerId) ? (int) $customerId : null,
             );
 
             return response()->json([
                 'success' => true,
                 'data' => $result['sales'],
+                'returned_sale_ids' => $result['returned_sale_ids'] ?? [],
                 'summary' => $result['summary'],
                 'filters' => $result['filters'],
                 'order_settings' => $result['order_settings'],
@@ -249,6 +252,7 @@ class SaleController extends Controller
             'sales_id' => ($requireSalesId ? 'required' : 'nullable').'|string|max:50',
             'customer_id' => 'nullable|integer|exists:customers,id',
             'customer_name' => 'nullable|string|max:255',
+            'returned_from_sale_id' => 'nullable|integer|exists:sales,id',
             'sub_total' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
             'service_charge' => 'nullable|numeric|min:0',

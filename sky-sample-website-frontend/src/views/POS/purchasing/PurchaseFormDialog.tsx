@@ -24,7 +24,7 @@ import {
 import { getSuppliers } from "../../../api/suppliersApi";
 import { getFriendlyErrorMessage } from "../../../utils/getFriendlyErrorMessage";
 import { CATEGORY_DIALOG_PAPER_SX, POS_PRIMARY_BUTTON_SX } from "../posDialogTheme";
-import { DEFAULT_PURCHASE_TYPE, NET_TERMS_OPTIONS } from "./purchaseConstants";
+import { DEFAULT_PURCHASE_TYPE, NET_TERMS_OPTIONS, purchaseTypeLabel } from "./purchaseConstants";
 import { localDateInputValue } from "./purchaseFormUtils";
 
 interface PurchaseFormDialogProps {
@@ -161,7 +161,7 @@ const PurchaseFormDialog: React.FC<PurchaseFormDialogProps> = ({
                 >
                   {purchaseTypeOptions.map((t) => (
                     <MenuItem key={t} value={t}>
-                      {t}
+                      {purchaseTypeLabel(t)}
                     </MenuItem>
                   ))}
                 </Select>

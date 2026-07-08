@@ -112,6 +112,11 @@ class SaleReceiptService
             $receipt['discount_label'] = $hardware['customize_label_for_discount'] ?: 'Your Discount';
         }
 
+        $labels = $this->labelsForLanguage($language, $hardware['allow_dual_language_print']);
+        if ($isReturn) {
+            $labels['receipt_title'] = 'Sales Return Receipt';
+        }
+
         return [
             'sale' => $receipt,
             'header' => $resolvedHeader,
@@ -125,7 +130,7 @@ class SaleReceiptService
                 'logo_url' => $this->resolveLogoUrl($hardware),
                 'allow_logo_on_sales_receipt' => (bool) $hardware['allow_logo_on_sales_receipt'],
             ],
-            'labels' => $this->labelsForLanguage($language, $hardware['allow_dual_language_print']),
+            'labels' => $labels,
         ];
     }
 

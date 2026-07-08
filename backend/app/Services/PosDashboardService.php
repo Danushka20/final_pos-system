@@ -82,6 +82,9 @@ class PosDashboardService
             ->count();
 
         $customersCount = Customer::where('company_id', $companyId)->count();
+        $debtorQuery = Customer::where('company_id', $companyId)->where('net_balance', '>', 0);
+        $debtorCount = $debtorQuery->count();
+        $totalReceivables = round((float) $debtorQuery->sum('net_balance'), 2);
         $shipmentsToday = Shipment::where('company_id', $companyId)->whereDate('shipment_date', $today)->count();
 
         return [
@@ -101,6 +104,8 @@ class PosDashboardService
                 'active_items' => $activeItems,
                 'low_stock_count' => $lowStockCount,
                 'customers_count' => $customersCount,
+                'debtor_count' => $debtorCount,
+                'total_receivables' => $totalReceivables,
                 'shipments_today' => $shipmentsToday,
             ],
             'sales_chart' => $this->salesChartLast7Days($companyId),

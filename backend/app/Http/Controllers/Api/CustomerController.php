@@ -130,6 +130,31 @@ class CustomerController extends Controller
         }
     }
 
+    public function receivePayment(Request $request, int $id)
+    {
+        try {
+            $validated = $request->validate([
+                'amount' => 'required|numeric|min:0.01',
+                'payment_method' => 'nullable|string|max:50',
+                'notes' => 'nullable|string|max:500',
+                'location' => 'nullable|string|max:100',
+            ]);
+
+            $result = $this->customerService->receivePaymentForUser($request->user(), $id, $validated);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Payment recorded successfully',
+                'data' => $result,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 400);
+        }
+    }
+
     public function destroy(Request $request, int $id)
     {
         try {
@@ -186,6 +211,8 @@ class CustomerController extends Controller
             'advance_payment' => 'nullable|numeric|min:0',
             'advance_payment_notes' => 'nullable|string',
             'apply_advance_on_update' => 'nullable|boolean',
+            'payment_received' => 'nullable|numeric|min:0',
+            'payment_received_notes' => 'nullable|string',
         ]);
     }
 }

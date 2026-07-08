@@ -26,6 +26,7 @@ class SaleService
         private SaleReceiptService $saleReceiptService,
         private OfferDiscountService $offerDiscountService,
         private TaxSettingService $taxSettingService,
+        private CustomerBalanceService $customerBalanceService,
     ) {
     }
 
@@ -110,9 +111,12 @@ class SaleService
         ?string $dateFrom = null,
         ?string $dateTo = null,
         ?string $orderStatus = null,
+        ?int $customerId = null,
     ): array {
         $company = $this->companySettingService->getCompanyForUser($user);
         $companyId = $company->id;
+
+        $this->backfillReturnedFromSaleLinks($companyId);
 
         $query = Sale::where('company_id', $companyId);
 
@@ -128,6 +132,10 @@ class SaleService
             $query->where('order_status', $orderStatus);
         }
 
+        if ($customerId) {
+            $query->where('customer_id', $customerId);
+        }
+
         if ($dateFrom) {
             $query->whereDate('sale_date', '>=', $dateFrom);
         }
@@ -139,8 +147,17 @@ class SaleService
             ->with(['items', 'offer'])
             ->orderByDesc('sale_date')
             ->orderByDesc('id')
-            ->get()
-            ->map(fn (Sale $s) => $this->formatSale($s));
+            ->limit($customerId ? 100 : 5000)
+            ->get();
+
+        $fullyReturnedSourceIds = $this->getFullyReturnedSourceSaleIdMap($companyId);
+
+        $sales = $sales
+            ->map(function (Sale $s) use ($companyId, $fullyReturnedSourceIds) {
+                $formatted = $this->formatSale($s);
+
+                return $this->attachSaleReturnStatus($formatted, $companyId, $fullyReturnedSourceIds);
+            });
 
         $summaryQuery = Sale::where('company_id', $companyId);
         if ($transactionType && $transactionType !== 'all') {
@@ -148,6 +165,12 @@ class SaleService
         }
         if ($location && $location !== 'all') {
             $summaryQuery->where('location', $location);
+        }
+        if ($orderStatus && $orderStatus !== 'all') {
+            $summaryQuery->where('order_status', $orderStatus);
+        }
+        if ($customerId) {
+            $summaryQuery->where('customer_id', $customerId);
         }
         if ($dateFrom) {
             $summaryQuery->whereDate('sale_date', '>=', $dateFrom);
@@ -161,11 +184,28 @@ class SaleService
         $holdCountQuery = (clone $summaryQuery)
             ->where('order_status', OrderTransactionService::ORDER_STATUS_HOLD);
 
+        $salesAmountQuery = (clone $completedAmountQuery)
+            ->where('transaction_type', OrderTransactionService::TRANSACTION_TYPE_SALE);
+        $returnsAmountQuery = (clone $completedAmountQuery)
+            ->where('transaction_type', OrderTransactionService::TRANSACTION_TYPE_RETURN);
+
+        $totalSalesAmount = round((float) $salesAmountQuery->sum('net_amount'), 2);
+        $totalReturnsAmount = round((float) $returnsAmountQuery->sum('net_amount'), 2);
+
         return [
             'sales' => $sales,
+            'returned_sale_ids' => array_map('intval', array_keys($fullyReturnedSourceIds)),
             'summary' => [
                 'total_orders' => $sales->count(),
-                'total_sales_amount' => round((float) $completedAmountQuery->sum('net_amount'), 2),
+                'total_sales_amount' => $transactionType && $transactionType !== 'all'
+                    ? round((float) $completedAmountQuery->sum('net_amount'), 2)
+                    : $totalSalesAmount,
+                'total_returns_amount' => $transactionType && $transactionType !== 'all'
+                    ? (OrderTransactionService::isSalesReturn($transactionType) ? round((float) $completedAmountQuery->sum('net_amount'), 2) : 0.0)
+                    : $totalReturnsAmount,
+                'net_sales_amount' => $transactionType && $transactionType !== 'all'
+                    ? round((float) $completedAmountQuery->sum('net_amount'), 2)
+                    : round($totalSalesAmount - $totalReturnsAmount, 2),
                 'hold_orders_count' => $holdCountQuery->count(),
             ],
             'filters' => $this->getFilterOptions($companyId),
@@ -179,7 +219,13 @@ class SaleService
         $sale->load('items');
 
         $formatted = $this->formatSale($sale);
+        $fullyReturnedMap = $this->getFullyReturnedSourceSaleIdMap((int) $sale->company_id);
+        $formatted = $this->attachSaleReturnStatus($formatted, (int) $sale->company_id, $fullyReturnedMap);
         $formatted['order_settings'] = $this->orderTransactionService->getPosSettings($user);
+
+        if (!OrderTransactionService::isSalesReturn($sale->transaction_type)) {
+            $formatted['remaining_return_items'] = $this->buildRemainingReturnItems($sale);
+        }
 
         return $formatted;
     }
@@ -192,6 +238,7 @@ class SaleService
             $data['location'] = $this->locationService->assertValidForUser($user, $data['location'] ?? null);
             $payload = $this->buildAttributes($company->id, $data);
             $payload['company_id'] = $company->id;
+
             $rawLines = $this->parseRawLineItems($company->id, $data['items'] ?? []);
             if ($rawLines === []) {
                 throw new Exception('Add at least one product to the sale.');
@@ -204,6 +251,21 @@ class SaleService
             $payload = $this->stripInternalSaleKeys($applied['payload']);
             $payload['company_id'] = $company->id;
 
+            if (OrderTransactionService::isSalesReturn((string) ($payload['transaction_type'] ?? ''))) {
+                $sourceId = (int) ($data['returned_from_sale_id'] ?? $payload['returned_from_sale_id'] ?? 0);
+                if ($sourceId <= 0) {
+                    $resolved = $this->resolveReturnedFromSaleIdFromNotes(
+                        $company->id,
+                        (string) ($payload['notes'] ?? $data['notes'] ?? '')
+                    );
+                    $sourceId = $resolved ?? 0;
+                }
+                if ($sourceId > 0) {
+                    $payload['returned_from_sale_id'] = $sourceId;
+                    $this->assertReturnWithinRemainingQty($company->id, $sourceId, $lines);
+                }
+            }
+
             $salesId = $payload['sales_id'];
             if (Sale::where('company_id', $company->id)->where('sales_id', $salesId)->exists()) {
                 throw new Exception('Sales ID already exists.');
@@ -211,6 +273,14 @@ class SaleService
 
             $sale = Sale::create($payload);
             $this->syncLineItems($sale, $lines);
+
+            if (
+                OrderTransactionService::isSalesReturn((string) ($payload['transaction_type'] ?? ''))
+                && !empty($payload['returned_from_sale_id'])
+                && (int) $sale->returned_from_sale_id !== (int) $payload['returned_from_sale_id']
+            ) {
+                $sale->forceFill(['returned_from_sale_id' => (int) $payload['returned_from_sale_id']])->save();
+            }
 
             if (!$skipStockPayment) {
                 $this->applyStockMovementForCompletedSale(
@@ -220,7 +290,9 @@ class SaleService
                     (string) $payload['transaction_type'],
                     $allowNegative,
                 );
-                $this->paymentService->syncFromSale($sale->fresh());
+                $freshSale = $sale->fresh();
+                $this->paymentService->syncFromSale($freshSale);
+                $this->customerBalanceService->applySaleEffect($freshSale);
             }
 
             return $this->formatSale($sale->fresh()->load('items'));
@@ -246,6 +318,7 @@ class SaleService
             $previousLines = $this->inventoryLinesFromSale($sale);
             $hadStockMovement = $sale->order_status === OrderTransactionService::ORDER_STATUS_COMPLETED;
             $previousTransactionType = (string) $sale->transaction_type;
+            $beforeBalanceSnapshot = $sale->replicate();
 
             if (array_key_exists('location', $data)) {
                 $data['location'] = $this->locationService->assertValidForUser($user, $data['location']);
@@ -346,9 +419,12 @@ class SaleService
             }
 
             if ($willDeductStock) {
-                $this->paymentService->syncFromSale($sale->fresh());
+                $freshSale = $sale->fresh();
+                $this->paymentService->syncFromSale($freshSale);
+                $this->customerBalanceService->syncSaleChange($freshSale, $beforeBalanceSnapshot);
             } elseif ($sale->order_status !== OrderTransactionService::ORDER_STATUS_COMPLETED) {
                 $this->paymentService->deleteBySource($sale->company_id, PaymentService::SOURCE_SALE, $sale->id);
+                $this->customerBalanceService->revertSaleEffect($beforeBalanceSnapshot);
             }
 
             return $this->formatSale($sale->fresh()->load('items'));
@@ -375,6 +451,7 @@ class SaleService
                     $sale->location,
                     (string) $sale->transaction_type,
                 );
+                $this->customerBalanceService->revertSaleEffect($sale);
             }
             $sale->delete();
             $this->paymentService->deleteBySource($companyId, PaymentService::SOURCE_SALE, $saleId);
@@ -549,8 +626,20 @@ class SaleService
             $pricingMode = 'retail';
         }
 
+        $transactionType = trim((string) ($data['transaction_type'] ?? $existing?->transaction_type ?? '1001')) ?: '1001';
+        $returnedFromSaleId = isset($data['returned_from_sale_id']) && $data['returned_from_sale_id'] !== ''
+            ? (int) $data['returned_from_sale_id']
+            : ($existing?->returned_from_sale_id ?? null);
+
+        if (OrderTransactionService::isSalesReturn($transactionType) && !$returnedFromSaleId) {
+            $returnedFromSaleId = $this->resolveReturnedFromSaleIdFromNotes(
+                $companyId,
+                (string) ($data['notes'] ?? $existing?->notes ?? '')
+            );
+        }
+
         $payload = [
-            'transaction_type' => trim((string) ($data['transaction_type'] ?? '1001')) ?: '1001',
+            'transaction_type' => $transactionType,
             'order_status' => $orderStatus,
             'sales_type' => trim((string) ($data['sales_type'] ?? 'Retail')) ?: 'Retail',
             'pricing_mode' => $pricingMode,
@@ -558,6 +647,9 @@ class SaleService
             'sale_date' => $data['sale_date'] ?? now()->toDateString(),
             'customer_id' => $customerId ?: null,
             'customer_name' => $customerName ?: null,
+            'returned_from_sale_id' => OrderTransactionService::isSalesReturn($transactionType)
+                ? $returnedFromSaleId
+                : null,
             'sub_total' => $subTotal,
             'discount' => $discount,
             'vat_amount' => $vatAmount,
@@ -704,6 +796,8 @@ class SaleService
             'sales_id' => $sale->sales_id,
             'customer_id' => $sale->customer_id,
             'customer_name' => $sale->customer_name,
+            'returned_from_sale_id' => $sale->returned_from_sale_id,
+            'has_return' => false,
             'sub_total' => (float) $sale->sub_total,
             'discount' => (float) $sale->discount,
             'vat_amount' => (float) ($sale->vat_amount ?? 0),
@@ -741,4 +835,310 @@ class SaleService
             ])->values()->all(),
         ];
     }
+
+    private function attachSaleReturnStatus(array $formatted, int $companyId, array $fullyReturnedMap): array
+    {
+        if (OrderTransactionService::isSalesReturn((string) ($formatted['transaction_type'] ?? ''))) {
+            return $formatted;
+        }
+
+        $saleId = (int) ($formatted['id'] ?? 0);
+        if ($saleId <= 0) {
+            return $formatted;
+        }
+
+        if (isset($fullyReturnedMap[$saleId])) {
+            $formatted['has_return'] = true;
+            $formatted['has_partial_return'] = false;
+            $formatted['return_status'] = 'full';
+            $formatted['return_qty_summary'] = $this->buildReturnQtySummary($formatted, $companyId);
+
+            return $formatted;
+        }
+
+        $returnedQtyMap = $this->getReturnedQtyMapForSource($companyId, $saleId);
+        $hasPartial = $this->hasAnyReturnedQty($returnedQtyMap);
+
+        $formatted['has_return'] = false;
+        $formatted['has_partial_return'] = $hasPartial;
+        $formatted['return_status'] = $hasPartial ? 'partial' : 'none';
+        $formatted['return_qty_summary'] = $this->buildReturnQtySummary($formatted, $companyId);
+
+        return $formatted;
+    }
+
+    /**
+     * @return array{
+     *   sold_qty: float,
+     *   returned_qty: float,
+     *   remaining_qty: float,
+     *   lines: array<int, array{item_number: ?string, description: string, sold_qty: float, returned_qty: float, remaining_qty: float}>
+     * }
+     */
+    private function buildReturnQtySummary(array $formatted, int $companyId): array
+    {
+        $saleId = (int) ($formatted['id'] ?? 0);
+        $returnedQtyMap = $saleId > 0
+            ? $this->getReturnedQtyMapForSource($companyId, $saleId)
+            : [];
+
+        $soldTotal = 0.0;
+        $returnedTotal = 0.0;
+        $remainingTotal = 0.0;
+        $lines = [];
+
+        foreach ($formatted['items'] ?? [] as $line) {
+            $key = $this->saleReturnLineKey($line);
+            $sold = round((float) ($line['qty'] ?? 0), 2);
+            $returned = round((float) ($returnedQtyMap[$key] ?? 0), 2);
+            $remaining = round(max(0, $sold - $returned), 2);
+
+            $soldTotal += $sold;
+            $returnedTotal += $returned;
+            $remainingTotal += $remaining;
+
+            if ($returned > 0.009 || $remaining > 0.009) {
+                $lines[] = [
+                    'item_number' => $line['item_number'] ?? null,
+                    'description' => (string) ($line['description'] ?? ''),
+                    'sold_qty' => $sold,
+                    'returned_qty' => $returned,
+                    'remaining_qty' => $remaining,
+                ];
+            }
+        }
+
+        return [
+            'sold_qty' => round($soldTotal, 2),
+            'returned_qty' => round($returnedTotal, 2),
+            'remaining_qty' => round($remainingTotal, 2),
+            'lines' => $lines,
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildRemainingReturnItems(Sale $source): array
+    {
+        $source->loadMissing('items');
+        $returnedQtyMap = $this->getReturnedQtyMapForSource((int) $source->company_id, (int) $source->id);
+        $remaining = [];
+
+        foreach ($source->items as $line) {
+            $key = $this->saleReturnLineKey($line);
+            $sold = (float) $line->qty;
+            $returned = (float) ($returnedQtyMap[$key] ?? 0);
+            $qtyLeft = round(max(0, $sold - $returned), 2);
+            if ($qtyLeft < 0.01) {
+                continue;
+            }
+
+            $remaining[] = [
+                'id' => $line->id,
+                'item_id' => $line->item_id,
+                'item_number' => $line->item_number,
+                'description' => $line->description,
+                'qty' => $qtyLeft,
+                'sold_qty' => $sold,
+                'returned_qty' => $returned,
+                'unit_price' => (float) $line->unit_price,
+                'line_total' => round($qtyLeft * (float) $line->unit_price, 2),
+                'imei_serial' => $line->imei_serial,
+                'batch_id' => $line->batch_id,
+                'item_batch_id' => $line->item_batch_id,
+                'secondary_uom' => $line->secondary_uom,
+                'secondary_uom_qty' => $line->secondary_uom_qty !== null ? (float) $line->secondary_uom_qty : null,
+                'additional_details' => $line->additional_details,
+                'purchase_price' => $line->purchase_price !== null ? (float) $line->purchase_price : null,
+            ];
+        }
+
+        return $remaining;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $lines
+     */
+    private function assertReturnWithinRemainingQty(int $companyId, int $sourceSaleId, array $lines): void
+    {
+        $source = Sale::where('company_id', $companyId)->where('id', $sourceSaleId)->first();
+        if (!$source) {
+            throw new Exception('Original sale invoice not found.');
+        }
+
+        if (OrderTransactionService::isSalesReturn($source->transaction_type)) {
+            throw new Exception('Cannot return a return transaction.');
+        }
+
+        $source->load('items');
+        $remainingByKey = [];
+        foreach ($this->buildRemainingReturnItems($source) as $row) {
+            $key = $this->saleReturnLineKey($row);
+            $remainingByKey[$key] = (float) $row['qty'];
+        }
+
+        if ($remainingByKey === []) {
+            throw new Exception('This invoice has already been fully returned.');
+        }
+
+        foreach ($lines as $line) {
+            $key = $this->saleReturnLineKey($line);
+            $qty = (float) ($line['qty'] ?? 0);
+            if ($qty <= 0) {
+                continue;
+            }
+
+            if (!array_key_exists($key, $remainingByKey)) {
+                throw new Exception('One or more return items were not on the original sale invoice.');
+            }
+
+            if ($qty - $remainingByKey[$key] > 0.009) {
+                $label = trim((string) ($line['item_number'] ?? $line['description'] ?? 'item'));
+                throw new Exception(
+                    "Return qty for {$label} exceeds remaining returnable qty ({$remainingByKey[$key]})."
+                );
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|SaleItem  $line
+     */
+    private function saleReturnLineKey(array|SaleItem $line): string
+    {
+        $itemId = is_array($line) ? ($line['item_id'] ?? null) : $line->item_id;
+        $itemNumber = is_array($line) ? ($line['item_number'] ?? null) : $line->item_number;
+        $itemBatchId = is_array($line) ? ($line['item_batch_id'] ?? null) : $line->item_batch_id;
+        $batchId = is_array($line) ? ($line['batch_id'] ?? null) : $line->batch_id;
+
+        $base = $this->returnLineKey($itemId, $itemNumber);
+        if ($itemBatchId) {
+            return $base.':ib:'.(int) $itemBatchId;
+        }
+        if ($batchId && trim((string) $batchId) !== '') {
+            return $base.':b:'.strtoupper(trim((string) $batchId));
+        }
+
+        return $base;
+    }
+
+    private function returnLineKey(?int $itemId, ?string $itemNumber): string
+    {
+        if ($itemId) {
+            return 'id:'.$itemId;
+        }
+
+        $number = strtoupper(trim((string) $itemNumber));
+
+        return $number !== '' ? 'num:'.$number : 'desc:';
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private function getReturnedQtyMapForSource(int $companyId, int $sourceSaleId): array
+    {
+        $map = [];
+
+        foreach ($this->getReturnDocumentsForSource($companyId, $sourceSaleId) as $returnSale) {
+            $returnSale->loadMissing('items');
+            foreach ($returnSale->items as $line) {
+                $key = $this->saleReturnLineKey($line);
+                $map[$key] = round(($map[$key] ?? 0) + (float) $line->qty, 2);
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, Sale>
+     */
+    private function getReturnDocumentsForSource(int $companyId, int $sourceSaleId)
+    {
+        $source = Sale::where('company_id', $companyId)->where('id', $sourceSaleId)->first();
+        if (!$source) {
+            return collect();
+        }
+
+        return Sale::where('company_id', $companyId)
+            ->where('transaction_type', OrderTransactionService::TRANSACTION_TYPE_RETURN)
+            ->where(function ($query) use ($sourceSaleId, $source) {
+                $query->where('returned_from_sale_id', $sourceSaleId)
+                    ->orWhere('notes', 'like', 'Return for invoice '.$source->sales_id.'%');
+            })
+            ->get();
+    }
+
+    /**
+     * @param  array<string, float>  $returnedQtyMap
+     */
+    private function hasAnyReturnedQty(array $returnedQtyMap): bool
+    {
+        foreach ($returnedQtyMap as $qty) {
+            if ($qty > 0.009) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array<int, true>
+     */
+    private function getFullyReturnedSourceSaleIdMap(int $companyId): array
+    {
+        $map = [];
+
+        Sale::where('company_id', $companyId)
+            ->where('transaction_type', OrderTransactionService::TRANSACTION_TYPE_SALE)
+            ->with('items')
+            ->orderByDesc('id')
+            ->chunk(200, function ($sales) use ($companyId, &$map) {
+                foreach ($sales as $sale) {
+                    if ($this->buildRemainingReturnItems($sale) === []) {
+                        $returnedMap = $this->getReturnedQtyMapForSource($companyId, (int) $sale->id);
+                        if ($this->hasAnyReturnedQty($returnedMap)) {
+                            $map[(int) $sale->id] = true;
+                        }
+                    }
+                }
+            });
+
+        return $map;
+    }
+
+    /** Link legacy return rows to their original sale via notes text. */
+    private function backfillReturnedFromSaleLinks(int $companyId): void
+    {
+        Sale::where('company_id', $companyId)
+            ->where(function ($query) {
+                $query->whereNull('returned_from_sale_id')->orWhere('returned_from_sale_id', 0);
+            })
+            ->whereNotNull('notes')
+            ->where('notes', 'like', 'Return for invoice %')
+            ->get(['id', 'notes'])
+            ->each(function (Sale $returnSale) use ($companyId) {
+                $sourceId = $this->resolveReturnedFromSaleIdFromNotes($companyId, (string) $returnSale->notes);
+                if ($sourceId) {
+                    $returnSale->forceFill(['returned_from_sale_id' => $sourceId])->save();
+                }
+            });
+    }
+
+    private function resolveReturnedFromSaleIdFromNotes(int $companyId, string $notes): ?int
+    {
+        if (!preg_match('/Return for invoice\s+(\S+)/i', $notes, $matches)) {
+            return null;
+        }
+
+        $sourceId = Sale::where('company_id', $companyId)
+            ->where('sales_id', $matches[1])
+            ->value('id');
+
+        return $sourceId ? (int) $sourceId : null;
+    }
+
 }

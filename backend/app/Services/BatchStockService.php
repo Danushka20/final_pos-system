@@ -24,6 +24,12 @@ class BatchStockService
      */
     public function applyPurchaseStock(Purchase $purchase, array $lines, array $purchaseItems, ?User $user = null): void
     {
+        if (PurchaseService::isPurchaseReturn($purchase->purchase_type)) {
+            $this->applyPurchaseReturnStock($purchase, $lines, $user);
+
+            return;
+        }
+
         foreach ($lines as $index => $line) {
             if (empty($line['item_id'])) {
                 continue;
@@ -61,8 +67,18 @@ class BatchStockService
     /**
      * @param  array<int, array{item_id: ?int, qty: float, unit_price?: float, expiry_date?: ?string, item_batch_id?: ?int}>  $lines
      */
-    public function reversePurchaseStock(int $companyId, array $lines, string $location): void
-    {
+    public function reversePurchaseStock(
+        int $companyId,
+        array $lines,
+        string $location,
+        bool $wasReturn = false,
+    ): void {
+        if ($wasReturn) {
+            $this->locationService->addStockForLines($companyId, $lines, $location);
+
+            return;
+        }
+
         foreach ($lines as $line) {
             if (empty($line['item_id'])) {
                 continue;
@@ -80,6 +96,78 @@ class BatchStockService
                 [$line],
                 $location,
             );
+        }
+    }
+
+    /**
+     * @param  array<int, array{item_id: ?int, qty: float, unit_price?: float, expiry_date?: ?string, item_batch_id?: ?int}>  $lines
+     */
+    private function applyPurchaseReturnStock(Purchase $purchase, array $lines, ?User $user): void
+    {
+        $sourceItemsByItemId = [];
+        if ($purchase->returned_from_purchase_id) {
+            PurchaseItem::where('purchase_id', $purchase->returned_from_purchase_id)
+                ->orderBy('id')
+                ->get()
+                ->each(function (PurchaseItem $sourceLine) use (&$sourceItemsByItemId) {
+                    if ($sourceLine->item_id) {
+                        $sourceItemsByItemId[(int) $sourceLine->item_id][] = $sourceLine;
+                    }
+                });
+        }
+
+        foreach ($lines as $line) {
+            if (empty($line['item_id'])) {
+                continue;
+            }
+
+            $source = Item::where('company_id', $purchase->company_id)
+                ->where('id', $line['item_id'])
+                ->first();
+
+            if (!$source || !($source->track_with_inventory ?? true)) {
+                continue;
+            }
+
+            $item = $this->locationService->resolveStockItemAtLocation($source, $purchase->location);
+            $item->refresh();
+
+            $qty = max(0.01, (float) ($line['qty'] ?? 1));
+            $qtyBefore = (float) $item->qty;
+            $unitPrice = max(0, (float) ($line['unit_price'] ?? 0));
+            $itemId = (int) $line['item_id'];
+            $stockLine = $line;
+
+            if (!empty($sourceItemsByItemId[$itemId])) {
+                $sourceLine = array_shift($sourceItemsByItemId[$itemId]);
+                if ($sourceLine?->item_batch_id) {
+                    $stockLine = array_merge($line, ['item_batch_id' => (int) $sourceLine->item_batch_id]);
+                }
+            }
+
+            $this->locationService->removeStockForLines(
+                $purchase->company_id,
+                [$stockLine],
+                $purchase->location,
+            );
+
+            $item->refresh();
+
+            InventoryMovement::create([
+                'company_id' => $purchase->company_id,
+                'item_id' => $item->id,
+                'movement_type' => InventoryMovement::TYPE_PURCHASE,
+                'reference_type' => 'purchase_return',
+                'reference_id' => $purchase->id,
+                'reference_label' => $purchase->invoice_id,
+                'location' => $purchase->location,
+                'qty_before' => $qtyBefore,
+                'qty_change' => -$qty,
+                'qty_after' => (float) $item->qty,
+                'unit_cost' => $unitPrice > 0 ? $unitPrice : (float) ($item->purchase_price ?? 0),
+                'notes' => 'Purchase return '.$purchase->invoice_id,
+                'user_id' => $user?->id,
+            ]);
         }
     }
 

@@ -79,12 +79,16 @@ class CompanySettingService
             return $owned;
         }
 
-        // Employees share the main business company — do not create a separate company per login
-        $primary = Company::query()->orderBy('id')->first();
-        if ($primary) {
-            $this->linkUserToCompany($user, (int) $primary->id);
+        return $this->provisionOwnedCompanyForUser($user);
+    }
 
-            return $primary;
+    public function provisionOwnedCompanyForUser(User $user): Company
+    {
+        $existing = Company::where('user_id', $user->id)->first();
+        if ($existing) {
+            $this->linkUserToCompany($user, (int) $existing->id);
+
+            return $existing;
         }
 
         $company = Company::create([

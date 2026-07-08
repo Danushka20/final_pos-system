@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
-import { createPurchase, getNextInvoiceId, getPurchases } from "../../../api/purchasesApi";
+import { createPurchase, getNextInvoiceId, getPurchase, getPurchases, type Purchase } from "../../../api/purchasesApi";
 import { getItemCategoriesByLocation, getItems, type Item } from "../../../api/itemsApi";
 import { fetchBanks } from "../../../api/Settings/bankApi";
 import { getSuppliers } from "../../../api/suppliersApi";
@@ -10,14 +10,15 @@ import { getFriendlyErrorMessage } from "../../../utils/getFriendlyErrorMessage"
 import { invalidatePosQueries } from "../../../utils/invalidatePosQueries";
 import { setActiveLocation } from "../../../utils/posActiveLocation";
 import { useBranchLocations } from "../../../hooks/useBranchLocations";
-import { DEFAULT_PURCHASE_TYPE } from "./purchaseConstants";
+import { DEFAULT_PURCHASE_TYPE, PURCHASE_TYPE_RETURN, canReturnPurchase, isReturnPurchase, purchaseReturnStatusLabel } from "./purchaseConstants";
 import {
   buildDraftPurchaseInvoice,
   printPurchaseInvoiceAsync,
 } from "./purchaseReceiptPrint";
-import { emptyPurchaseForm, PURCHASES_BASE, resolvePurchaseSupplierName } from "./purchaseFormUtils";
+import { emptyPurchaseForm, PURCHASES_BASE, resolvePurchaseSupplierName, buildPurchaseSavePayload } from "./purchaseFormUtils";
 import {
   itemToLine,
+  linesFromPurchase,
   linesToPayload,
   type PurchaseLineDraft,
 } from "./PurchaseLineItemsSection";
@@ -47,8 +48,16 @@ function roundLine(n: number): number {
 
 const PurchaseNewFormPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { enqueueSnackbar } = useSnackbar();
+
+  const statePurchase = (location.state as { returnFromPurchase?: Purchase } | null)?.returnFromPurchase;
+  const sourcePurchaseIdRef = useRef<number | null>(null);
+  const loadedReturnSourceIdRef = useRef<number | null>(null);
+  const [sourcePurchaseId, setSourcePurchaseId] = useState<number | null>(null);
+  const [loadingReturnSource, setLoadingReturnSource] = useState(false);
 
   const [view, setView] = useState<PurchaseView>("products");
   const [form, setForm] = useState<PurchasePayload>(emptyPurchaseForm());
@@ -164,12 +173,122 @@ const PurchaseNewFormPage: React.FC = () => {
   const lineUom = (line: PurchaseLineDraft) =>
     (line.item_id != null ? itemUomById.get(line.item_id) : null) ?? "pcs";
 
+  const applyReturnFromPurchase = (full: Purchase) => {
+    if (isReturnPurchase(full.purchase_type)) {
+      enqueueSnackbar("This invoice is already a return", { variant: "warning" });
+      return false;
+    }
+    if (full.has_return) {
+      enqueueSnackbar("This invoice has been fully returned.", { variant: "warning" });
+      return false;
+    }
+    const returnLines =
+      full.remaining_return_items && full.remaining_return_items.length > 0
+        ? full.remaining_return_items
+        : full.has_partial_return || full.return_status === "partial"
+          ? null
+          : full.items;
+    if (!returnLines?.length) {
+      enqueueSnackbar(
+        full.has_partial_return || full.return_status === "partial"
+          ? "Could not load remaining return quantities. Please refresh and try again."
+          : "Nothing left to return on this invoice.",
+        { variant: "warning" }
+      );
+      return false;
+    }
+    sourcePurchaseIdRef.current = full.id;
+    setSourcePurchaseId(full.id);
+    setLines(linesFromPurchase(returnLines));
+    setForm((prev) => ({
+      ...prev,
+      purchase_type: PURCHASE_TYPE_RETURN,
+      supplier_id: full.supplier_id,
+      supplier_name: full.supplier_name ?? prev.supplier_name ?? "",
+      location: full.location,
+      discount: full.discount ?? 0,
+      payment_method: full.payment_method ?? "Cash",
+      bank_id: full.bank_id ?? null,
+      cheque_number: full.cheque_number ?? null,
+      net_terms: full.net_terms,
+      notes: `Return for invoice ${full.invoice_id}`,
+    }));
+    const totalRemaining = returnLines.reduce((sum, line) => sum + Number(line.qty ?? 0), 0);
+    enqueueSnackbar(
+      `Loaded ${returnLines.length} item(s) — ${totalRemaining} unit(s) remaining to return from ${full.invoice_id}`,
+      { variant: "info" }
+    );
+    return true;
+  };
+
   useEffect(() => {
     getNextInvoiceId()
       .then((invoiceId) => setForm((prev) => ({ ...prev, invoice_id: invoiceId })))
       .catch(() => {});
     setForm((prev) => ({ ...prev, location: prev.location || defaultLocation }));
   }, [defaultLocation]);
+
+  useEffect(() => {
+    if (searchParams.get("type") === "return" || searchParams.get("purchase_type") === PURCHASE_TYPE_RETURN) {
+      setForm((prev) => ({ ...prev, purchase_type: PURCHASE_TYPE_RETURN }));
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const isReturn =
+      searchParams.get("type") === "return" ||
+      searchParams.get("purchase_type") === PURCHASE_TYPE_RETURN ||
+      form.purchase_type === PURCHASE_TYPE_RETURN;
+    if (!isReturn) return;
+
+    const paramId = searchParams.get("sourcePurchaseId");
+    const targetId = paramId ? Number(paramId) : statePurchase?.id ?? null;
+    if (targetId == null || Number.isNaN(targetId)) return;
+    if (loadedReturnSourceIdRef.current === targetId) return;
+
+    const finishReturnNavigation = () => {
+      if (searchParams.toString()) {
+        setSearchParams({}, { replace: true });
+      }
+      if (statePurchase) {
+        navigate(location.pathname + location.search, { replace: true, state: {} });
+      }
+    };
+
+    const loadReturnSource = async () => {
+      loadedReturnSourceIdRef.current = targetId;
+      setLoadingReturnSource(true);
+      try {
+        const full = await getPurchase(targetId);
+        if (isReturnPurchase(full.purchase_type)) {
+          enqueueSnackbar("This invoice is already a return", { variant: "warning" });
+          loadedReturnSourceIdRef.current = null;
+          return;
+        }
+        if (!canReturnPurchase(full)) {
+          enqueueSnackbar(
+            full.has_return
+              ? "This invoice has been fully returned."
+              : "Nothing left to return on this invoice.",
+            { variant: "warning" }
+          );
+          loadedReturnSourceIdRef.current = null;
+          return;
+        }
+        applyReturnFromPurchase(full);
+      } catch (err: unknown) {
+        loadedReturnSourceIdRef.current = null;
+        enqueueSnackbar(getFriendlyErrorMessage(err, "Could not load invoice"), {
+          variant: "error",
+        });
+      } finally {
+        setLoadingReturnSource(false);
+        finishReturnNavigation();
+      }
+    };
+
+    void loadReturnSource();
+  }, [searchParams, statePurchase, form.purchase_type, enqueueSnackbar, navigate, location.pathname, location.search, setSearchParams]);
 
   useEffect(() => {
     if (form.location) setActiveLocation(form.location);
@@ -245,7 +364,16 @@ const PurchaseNewFormPage: React.FC = () => {
   };
 
   const setLineQty = (key: string, rawQty: number) => {
-    const qty = roundSaleQty(rawQty);
+    const line = lines.find((l) => l.key === key);
+    let qty = roundSaleQty(rawQty);
+    if (
+      form.purchase_type === PURCHASE_TYPE_RETURN &&
+      line?.max_return_qty != null &&
+      qty > line.max_return_qty + 0.0001
+    ) {
+      enqueueSnackbar(`Maximum returnable qty is ${line.max_return_qty}`, { variant: "warning" });
+      qty = roundSaleQty(line.max_return_qty);
+    }
     if (qty < 0.01) {
       setLines((prev) => prev.filter((l) => l.key !== key));
       return;
@@ -263,7 +391,14 @@ const PurchaseNewFormPage: React.FC = () => {
     if (!line) return;
     const step = qtyStepForUom(lineUom(line));
     const signedDelta = delta > 0 ? step : -step;
-    const nextQty = roundSaleQty(line.qty + signedDelta);
+    let nextQty = roundSaleQty(line.qty + signedDelta);
+    if (
+      form.purchase_type === PURCHASE_TYPE_RETURN &&
+      line.max_return_qty != null &&
+      nextQty > line.max_return_qty + 0.0001
+    ) {
+      nextQty = roundSaleQty(line.max_return_qty);
+    }
     if (nextQty < 0.01) {
       setLines((prev) => prev.filter((l) => l.key !== key));
       return;
@@ -347,35 +482,44 @@ const PurchaseNewFormPage: React.FC = () => {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const payload: PurchasePayload = {
-        ...form,
-        location: itemBranch,
-        sub_total: lines.length > 0 ? linesSubTotal : form.sub_total,
-        amount: purchaseAmount,
-        items: linesToPayload(lines),
-        payment_method: form.payment_method ?? "Cash",
-        bank_id: form.bank_id ?? null,
-        cheque_number: form.cheque_number?.trim() || null,
-        supplier_name: resolvePurchaseSupplierName(form, suppliers),
-        notes:
-          form.payment_method === "Cheque" && form.cheque_number?.trim() && form.bank_id
-            ? buildPurchaseChequeNotes(
-                form.cheque_number,
-                resolveBankName(banks, form.bank_id),
-                form.notes
-              )
-            : form.notes,
-      };
-      if (!payload.supplier_name) {
+      const savingReturn = form.purchase_type === PURCHASE_TYPE_RETURN;
+      const supplierName = resolvePurchaseSupplierName(form, suppliers);
+      if (!supplierName) {
         throw new Error("Select a supplier");
       }
+
+      const linePayload = linesToPayload(lines);
+      const notes =
+        form.payment_method === "Cheque" && form.cheque_number?.trim() && form.bank_id
+          ? buildPurchaseChequeNotes(
+              form.cheque_number,
+              resolveBankName(banks, form.bank_id),
+              form.notes
+            )
+          : form.notes;
+
+      const payload = buildPurchaseSavePayload(form, linePayload, {
+        location: itemBranch,
+        amount: purchaseAmount,
+        subTotal: lines.length > 0 ? linesSubTotal : Number(form.sub_total) || 0,
+        supplierName,
+        banks,
+        savingReturn,
+        returnedFromPurchaseId: sourcePurchaseIdRef.current ?? sourcePurchaseId,
+      });
+      payload.notes = notes;
+
       return createPurchase(payload);
     },
     onSuccess: async (saved) => {
       invalidatePosQueries(queryClient);
-      enqueueSnackbar("Purchase saved — stock increased and payment recorded", {
-        variant: "success",
-      });
+      const isReturn = saved.purchase_type === PURCHASE_TYPE_RETURN;
+      enqueueSnackbar(
+        isReturn
+          ? "Purchase return saved — stock reduced and refund recorded"
+          : "Purchase saved — stock increased and payment recorded",
+        { variant: "success" }
+      );
       try {
         await printPurchaseInvoiceAsync(saved);
       } catch (err: unknown) {

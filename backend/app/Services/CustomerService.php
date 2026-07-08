@@ -22,6 +22,8 @@ class CustomerService
     public function __construct(
         private CompanySettingService $companySettingService,
         private LocationService $locationService,
+        private PaymentService $paymentService,
+        private PermissionService $permissionService,
     ) {
     }
 
@@ -66,11 +68,14 @@ class CustomerService
 
         $locations = $this->locationService->getOptionsForCompany($companyId, $storedLocations);
 
+        $debtorQuery = (clone $summaryQuery)->where('net_balance', '>', 0);
+
         return [
             'customers' => $customers,
             'summary' => [
                 'total_customers' => $customers->count(),
-                'total_receivables' => round((float) $summaryQuery->sum('net_balance'), 2),
+                'debtor_count' => $debtorQuery->count(),
+                'total_receivables' => round((float) $debtorQuery->sum('net_balance'), 2),
             ],
             'filters' => [
                 'locations' => $locations,
@@ -151,6 +156,8 @@ class CustomerService
             $data['inventory_location'] ?? $data['location'] ?? null
         );
         $businessName = trim((string) ($data['business_name'] ?? ''));
+
+        $this->assertValidCustomerType($companyId, $data['customer_type_id'] ?? null);
 
         return DB::transaction(function () use ($data, $companyId, $code, $firstName, $businessName, $contact, $allowDuplicate, $opening, $advance, $netBalance, $inventoryLocation) {
             $customer = Customer::create($this->buildAttributes($data, [
@@ -249,7 +256,14 @@ class CustomerService
         }
 
         if (array_key_exists('net_balance', $data)) {
+            if (!$this->permissionService->canManageUsers($user)) {
+                throw new Exception('You do not have permission to adjust customer balance directly.');
+            }
             $customer->net_balance = (float) $data['net_balance'];
+        }
+
+        if (array_key_exists('customer_type_id', $data)) {
+            $this->assertValidCustomerType($companyId, $data['customer_type_id']);
         }
 
         if (array_key_exists('inventory_location', $data) || array_key_exists('location', $data)) {
@@ -262,6 +276,24 @@ class CustomerService
         }
 
         $customer->save();
+
+        if (!empty($data['payment_received']) && (float) $data['payment_received'] > 0) {
+            $payment = round((float) $data['payment_received'], 2);
+            $outstanding = round((float) $customer->net_balance, 2);
+            if ($outstanding <= 0) {
+                throw new Exception('This customer has no outstanding credit balance.');
+            }
+            if ($payment > $outstanding + 0.01) {
+                throw new Exception('Payment received cannot exceed outstanding balance.');
+            }
+            CustomerAdvancePayment::create([
+                'customer_id' => $customer->id,
+                'amount' => $payment,
+                'notes' => $data['payment_received_notes'] ?? 'Debt collection',
+            ]);
+            $customer->net_balance = round($outstanding - $payment, 2);
+            $customer->save();
+        }
 
         if (!empty($data['advance_payment']) && (float) $data['advance_payment'] > 0 && ($data['apply_advance_on_update'] ?? false)) {
             $advance = (float) $data['advance_payment'];
@@ -277,6 +309,61 @@ class CustomerService
         return $this->formatCustomer($customer->fresh(), true);
     }
 
+    public function receivePaymentForUser(User $user, int $id, array $data): array
+    {
+        $customer = $this->findForUser($user, $id);
+
+        return DB::transaction(function () use ($user, $customer, $data) {
+            $payment = round((float) ($data['amount'] ?? 0), 2);
+            if ($payment <= 0) {
+                throw new Exception('Payment amount must be greater than zero.');
+            }
+
+            $locked = Customer::lockForUpdate()->find($customer->id);
+            if (!$locked) {
+                throw new Exception('Customer not found.');
+            }
+
+            $outstanding = round((float) $locked->net_balance, 2);
+            if ($outstanding <= 0) {
+                throw new Exception('This customer has no outstanding credit balance.');
+            }
+            if ($payment > $outstanding + 0.01) {
+                throw new Exception('Payment cannot exceed outstanding balance of Rs '.number_format($outstanding, 2).'.');
+            }
+
+            $paymentMethod = trim((string) ($data['payment_method'] ?? 'Cash')) ?: 'Cash';
+            if (strtolower($paymentMethod) === 'credit') {
+                throw new Exception('Use Cash, Card, or another paid method to collect credit balance.');
+            }
+
+            $notes = trim((string) ($data['notes'] ?? '')) ?: 'Debt collection';
+            $location = $this->locationService->assertValidForUser(
+                $user,
+                $data['location'] ?? $locked->inventory_location ?? $locked->location ?? null
+            );
+
+            CustomerAdvancePayment::create([
+                'customer_id' => $locked->id,
+                'amount' => $payment,
+                'notes' => $notes,
+            ]);
+
+            $this->paymentService->recordCustomerPayment($locked, $payment, $paymentMethod, $notes, $location);
+
+            $locked->net_balance = round($outstanding - $payment, 2);
+            $locked->save();
+
+            return [
+                'customer' => $this->formatCustomer($locked->fresh(), true),
+                'payment_received' => $payment,
+                'previous_balance' => $outstanding,
+                'new_balance' => (float) $locked->net_balance,
+                'payment_method' => $paymentMethod,
+            ];
+        });
+    }
+
     public function deleteForUser(User $user, int $id): void
     {
         $this->findForUser($user, $id)->delete();
@@ -288,6 +375,20 @@ class CustomerService
             'inventory_location', 'location' => array_key_exists('inventory_location', $data) || array_key_exists('location', $data),
             default => false,
         };
+    }
+
+    private function assertValidCustomerType(int $companyId, mixed $customerTypeId): void
+    {
+        if ($customerTypeId === null || $customerTypeId === '') {
+            return;
+        }
+
+        $exists = CustomerType::where('company_id', $companyId)
+            ->where('id', (int) $customerTypeId)
+            ->exists();
+        if (!$exists) {
+            throw new Exception('Invalid customer type for this company.');
+        }
     }
 
     private function buildAttributes(array $data, array $overrides): array

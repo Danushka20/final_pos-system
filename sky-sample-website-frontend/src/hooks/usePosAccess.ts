@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import useCurrentUser from "./useCurrentUser";
 
 export type PosAccessKey =
@@ -25,10 +26,13 @@ export function usePosAccess() {
     (user as { can_manage_users?: boolean } | undefined)?.can_manage_users ?? isAdmin
   );
 
-  const can = (key: PosAccessKey): boolean => {
-    if (isAdmin) return true;
-    return Boolean(posAccess[key]);
-  };
+  const can = useCallback(
+    (key: PosAccessKey): boolean => {
+      if (isAdmin) return true;
+      return Boolean(posAccess[key]);
+    },
+    [isAdmin, posAccess]
+  );
 
   return { user, status, posAccess, isAdmin, canManageUsers, can };
 }

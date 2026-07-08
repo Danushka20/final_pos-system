@@ -28,6 +28,7 @@ import {
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import { format, startOfDay } from "date-fns";
 import AddIcon from "@mui/icons-material/Add";
+import ReplayIcon from "@mui/icons-material/Replay";
 import DeleteIcon from "@mui/icons-material/Delete";
 import DownloadIcon from "@mui/icons-material/Download";
 import EditIcon from "@mui/icons-material/Edit";
@@ -35,7 +36,7 @@ import PrintIcon from "@mui/icons-material/Print";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import CalendarTodayIcon from "@mui/icons-material/CalendarToday";
-import { useNavigate } from "react-router";
+import { useNavigate, useLocation } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLiveQuery } from "../../../hooks/useLiveQuery";
 import { invalidatePosQueries } from "../../../utils/invalidatePosQueries";
@@ -44,7 +45,7 @@ import { deleteSale, getSaleReceipt, getSales, type OrderStatus, type Sale } fro
 import { downloadSaleReceiptImageFromApi } from "./saleReceiptImageDownload";
 import { printSaleReceiptFromApi } from "./saleReceiptPrint";
 import { getFriendlyErrorMessage } from "../../../utils/getFriendlyErrorMessage";
-import { DEFAULT_TRANSACTION_TYPE, transactionTypeLabel } from "./saleConstants";
+import { DEFAULT_TRANSACTION_TYPE, TRANSACTION_TYPE_RETURN, canReturnSale, isReturnTransaction, transactionTypeLabel } from "./saleConstants";
 import { SALES_BASE } from "./saleFormUtils";
 import SalesDashboardTableRow from "./SalesDashboardTableRow";
 import PosConfirmDeleteDialog from "../shared/PosConfirmDeleteDialog";
@@ -74,10 +75,11 @@ const summaryCardSx = {
 
 const SalesDashboard: React.FC = () => {
   const navigate = useNavigate();
+  const routerLocation = useLocation();
   const queryClient = useQueryClient();
   const { enqueueSnackbar } = useSnackbar();
 
-  const [transactionType, setTransactionType] = useState("all");
+  const [transactionType, setTransactionType] = useState(DEFAULT_TRANSACTION_TYPE);
   const [location, setLocation] = useState("all");
   const [orderStatus, setOrderStatus] = useState<OrderStatus | "all">("all");
   const [dateFrom, setDateFrom] = useState<Date | null>(null);
@@ -92,6 +94,37 @@ const SalesDashboard: React.FC = () => {
   const [deletePin, setDeletePin] = useState("");
   const [pendingDeleteSale, setPendingDeleteSale] = useState<Sale | null>(null);
 
+  const navigateToReturn = (sale: Sale) => {
+    if (!canReturnSale(sale)) {
+      enqueueSnackbar(
+        sale.has_return
+          ? "This invoice has been fully returned."
+          : "Nothing left to return on this invoice.",
+        { variant: "warning" }
+      );
+      return;
+    }
+    navigate(`${SALES_BASE}/new/edit?type=return&sourceSaleId=${sale.id}`, {
+      state: { returnFromSale: sale },
+    });
+  };
+
+  const printReceiptForSale = async (sale: Sale) => {
+    setReceiptActionBusy(true);
+    try {
+      const receipt = await getSaleReceipt(sale.id);
+      printSaleReceiptFromApi(receipt);
+    } catch (err: unknown) {
+      enqueueSnackbar(getFriendlyErrorMessage(err, "Could not print receipt"), {
+        variant: "error",
+      });
+    } finally {
+      setReceiptActionBusy(false);
+    }
+  };
+
+  const transactionTypeSelectLabel = (value: string) =>
+    value === "all" ? "All (Sales + Returns)" : transactionTypeLabel(value);
   const dateFromStr = dateFrom ? format(dateFrom, "yyyy-MM-dd") : undefined;
   const dateToStr = dateTo ? format(dateTo, "yyyy-MM-dd") : undefined;
 
@@ -101,21 +134,59 @@ const SalesDashboard: React.FC = () => {
   });
 
   const sales = data?.sales ?? [];
+  const returnedSaleIds = useMemo(
+    () => new Set(data?.returned_sale_ids ?? []),
+    [data?.returned_sale_ids]
+  );
+  const salesWithReturnFlags = useMemo(
+    () =>
+      sales.map((sale) => ({
+        ...sale,
+        has_return: sale.has_return === true || returnedSaleIds.has(sale.id),
+      })),
+    [sales, returnedSaleIds]
+  );
   const summary = data?.summary ?? {
     total_orders: 0,
     total_sales_amount: 0,
+    total_returns_amount: 0,
+    net_sales_amount: 0,
     hold_orders_count: 0,
   };
   const transactionTypes = data?.transaction_types ?? [DEFAULT_TRANSACTION_TYPE];
   const locations = data?.locations ?? ["Main Location"];
 
+  const transactionTypeOptions = useMemo(() => {
+    const merged = new Set([
+      DEFAULT_TRANSACTION_TYPE,
+      TRANSACTION_TYPE_RETURN,
+      ...transactionTypes,
+    ]);
+    return Array.from(merged);
+  }, [transactionTypes]);
+
+  /** Sale = sales only; Return = return docs only; All = both with correct status labels. */
+  const displayedSales = useMemo(() => {
+    if (transactionType === TRANSACTION_TYPE_RETURN) {
+      return salesWithReturnFlags.filter((row) => isReturnTransaction(row.transaction_type));
+    }
+    if (transactionType === DEFAULT_TRANSACTION_TYPE) {
+      return salesWithReturnFlags.filter((row) => !isReturnTransaction(row.transaction_type));
+    }
+    if (transactionType === "all") {
+      return salesWithReturnFlags;
+    }
+    return salesWithReturnFlags.filter((row) => String(row.transaction_type ?? "") === transactionType);
+  }, [salesWithReturnFlags, transactionType]);
+
   const paginatedSales = useMemo(() => {
     const start = page * rowsPerPage;
-    return sales.slice(start, start + rowsPerPage);
-  }, [sales, page, rowsPerPage]);
+    return displayedSales.slice(start, start + rowsPerPage);
+  }, [displayedSales, page, rowsPerPage]);
   const branchSummary = useMemo(() => {
     const byBranch = new Map<string, { count: number; amount: number }>();
-    for (const row of sales) {
+    for (const row of displayedSales) {
+      if (isReturnTransaction(row.transaction_type)) continue;
       const key = row.location || "Unknown";
       const curr = byBranch.get(key) ?? { count: 0, amount: 0 };
       curr.count += 1;
@@ -129,7 +200,7 @@ const SalesDashboard: React.FC = () => {
         amount: vals.amount,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [sales]);
+  }, [displayedSales]);
 
   const periodLabel =
     dateFrom && dateTo
@@ -139,13 +210,21 @@ const SalesDashboard: React.FC = () => {
       : "All time";
 
   useEffect(() => {
+    const state = routerLocation.state as { transactionTypeFilter?: string } | null;
+    if (state?.transactionTypeFilter) {
+      setTransactionType(state.transactionTypeFilter);
+      navigate(routerLocation.pathname, { replace: true, state: {} });
+    }
+  }, [routerLocation.state, routerLocation.pathname, navigate]);
+
+  useEffect(() => {
     setPage(0);
   }, [transactionType, location, orderStatus, dateFromStr, dateToStr]);
 
   useEffect(() => {
-    const maxPage = Math.max(0, Math.ceil(sales.length / rowsPerPage) - 1);
+    const maxPage = Math.max(0, Math.ceil(displayedSales.length / rowsPerPage) - 1);
     if (page > maxPage) setPage(maxPage);
-  }, [sales.length, page, rowsPerPage]);
+  }, [displayedSales.length, page, rowsPerPage]);
 
   const deleteMutation = useMutation({
     mutationFn: ({ id, pin }: { id: number; pin?: string }) => deleteSale(id, pin),
@@ -218,11 +297,19 @@ const SalesDashboard: React.FC = () => {
           </Button>
           <Button
             variant="outlined"
+            startIcon={<ReplayIcon />}
+            sx={{ ...headerBtnSx, color: "error.main", borderColor: "#e57373" }}
+            onClick={() => navigate(`${SALES_BASE}/new/edit?type=return`)}
+          >
+            Sales Return
+          </Button>
+          <Button
+            variant="outlined"
             startIcon={<AddIcon />}
             sx={headerBtnSx}
             onClick={() => navigate(`${SALES_BASE}/new`)}
           >
-            Add
+            Add Sale
           </Button>
         </Box>
       </Box>
@@ -244,12 +331,38 @@ const SalesDashboard: React.FC = () => {
             total
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Total Sales
+            Total Sales{transactionType === "all" ? " (gross)" : ""}
           </Typography>
           <Typography variant="h4" sx={{ fontWeight: 700, mt: 0.5, color: "var(--pallet-blue)" }}>
             {isLoading ? "—" : formatRs(summary.total_sales_amount)}
           </Typography>
         </Box>
+        {transactionType === "all" && (
+          <Box sx={summaryCardSx}>
+            <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase" }}>
+              returns
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Sales Returns
+            </Typography>
+            <Typography variant="h4" sx={{ fontWeight: 700, mt: 0.5, color: "error.main" }}>
+              {isLoading ? "—" : formatRs(summary.total_returns_amount ?? 0)}
+            </Typography>
+          </Box>
+        )}
+        {transactionType === "all" && (
+          <Box sx={summaryCardSx}>
+            <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase" }}>
+              net
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Net Sales
+            </Typography>
+            <Typography variant="h4" sx={{ fontWeight: 700, mt: 0.5, color: "#0d9488" }}>
+              {isLoading ? "—" : formatRs(summary.net_sales_amount ?? 0)}
+            </Typography>
+          </Box>
+        )}
         <Box
           sx={{
             ...summaryCardSx,
@@ -336,9 +449,10 @@ const SalesDashboard: React.FC = () => {
                 label="Transaction Type"
                 value={transactionType}
                 onChange={(e) => setTransactionType(e.target.value)}
+                renderValue={(value) => transactionTypeSelectLabel(String(value))}
               >
-                <MenuItem value="all">All</MenuItem>
-                {transactionTypes.map((t) => (
+                <MenuItem value="all">All (Sales + Returns)</MenuItem>
+                {transactionTypeOptions.map((t) => (
                   <MenuItem key={t} value={t}>
                     {transactionTypeLabel(t)}
                   </MenuItem>
@@ -393,7 +507,6 @@ const SalesDashboard: React.FC = () => {
               <TableCell sx={{ fontWeight: 700 }}>Customer</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Branch</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
-              <TableCell sx={{ fontWeight: 700 }}>Type</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Sales Type</TableCell>
               <TableCell align="right" sx={{ fontWeight: 700 }}>
                 Sub Total (Rs)
@@ -412,14 +525,18 @@ const SalesDashboard: React.FC = () => {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={12} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={11} align="center" sx={{ py: 4 }}>
                   <CircularProgress size={28} sx={{ color: "var(--pallet-blue)" }} />
                 </TableCell>
               </TableRow>
             ) : paginatedSales.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={12} align="center" sx={{ py: 4, color: "text.secondary" }}>
-                  No sales for the selected date or filters.
+                <TableCell colSpan={11} align="center" sx={{ py: 4, color: "text.secondary" }}>
+                  {transactionType === TRANSACTION_TYPE_RETURN
+                    ? "No return transactions for the selected filters."
+                    : transactionType === "all"
+                      ? "No transactions for the selected filters."
+                      : "No sales for the selected filters."}
                 </TableCell>
               </TableRow>
             ) : (
@@ -427,6 +544,9 @@ const SalesDashboard: React.FC = () => {
                 <SalesDashboardTableRow
                   key={row.id}
                   sale={row}
+                  onReturn={navigateToReturn}
+                  onPrintReceipt={printReceiptForSale}
+                  receiptBusy={receiptActionBusy}
                   onOpenMenu={(e, sale) => {
                     setRowMenuAnchor(e.currentTarget);
                     setMenuSale(sale);
@@ -436,10 +556,10 @@ const SalesDashboard: React.FC = () => {
             )}
           </TableBody>
         </Table>
-        {!isLoading && sales.length > 0 && (
+        {!isLoading && displayedSales.length > 0 && (
           <TablePagination
             component="div"
-            count={sales.length}
+            count={displayedSales.length}
             page={page}
             onPageChange={(_, p) => setPage(p)}
             rowsPerPage={rowsPerPage}
@@ -467,13 +587,17 @@ const SalesDashboard: React.FC = () => {
           onClick={() => {
             if (menuSale?.order_status === "hold") {
               navigate(`${SALES_BASE}/new?holdId=${menuSale.id}`);
-            } else if (menuSale) {
+            } else if (menuSale && !isReturnTransaction(menuSale.transaction_type)) {
               navigate(`${SALES_BASE}/${menuSale.id}/edit`);
             }
             setRowMenuAnchor(null);
             setMenuSale(null);
           }}
-          disabled={!menuSale || receiptActionBusy}
+          disabled={
+            !menuSale ||
+            receiptActionBusy ||
+            (menuSale != null && isReturnTransaction(menuSale.transaction_type))
+          }
         >
           {menuSale?.order_status === "hold" ? (
             <>
@@ -486,6 +610,18 @@ const SalesDashboard: React.FC = () => {
               Edit
             </>
           )}
+        </MenuItem>
+        <MenuItem
+          disabled={!menuSale || !canReturnSale(menuSale)}
+          onClick={() => {
+            if (menuSale) navigateToReturn(menuSale);
+            setRowMenuAnchor(null);
+            setMenuSale(null);
+          }}
+          sx={{ color: "error.main" }}
+        >
+          <ReplayIcon fontSize="small" sx={{ mr: 1 }} />
+          Return sale
         </MenuItem>
         <MenuItem
           disabled={!menuSale || receiptActionBusy || menuSale?.order_status === "hold"}
@@ -515,24 +651,15 @@ const SalesDashboard: React.FC = () => {
           disabled={!menuSale || receiptActionBusy || menuSale?.order_status === "hold"}
           onClick={async () => {
             if (!menuSale) return;
-            setReceiptActionBusy(true);
-            try {
-              const receipt = await getSaleReceipt(menuSale.id);
-              printSaleReceiptFromApi(receipt);
-            } catch (err: unknown) {
-              enqueueSnackbar(
-                getFriendlyErrorMessage(err, "Could not load receipt"),
-                { variant: "error" }
-              );
-            } finally {
-              setReceiptActionBusy(false);
-              setRowMenuAnchor(null);
-              setMenuSale(null);
-            }
+            await printReceiptForSale(menuSale);
+            setRowMenuAnchor(null);
+            setMenuSale(null);
           }}
         >
           <PrintIcon fontSize="small" sx={{ mr: 1 }} />
-          Print receipt
+          {menuSale && isReturnTransaction(menuSale.transaction_type)
+            ? "Print return receipt"
+            : "Print receipt"}
         </MenuItem>
         <MenuItem
           onClick={() => {

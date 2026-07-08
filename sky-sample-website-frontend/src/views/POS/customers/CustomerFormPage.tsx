@@ -167,6 +167,9 @@ const CustomerFormPage: React.FC = () => {
     }
   }, [isNew, data]);
 
+  const [paymentReceived, setPaymentReceived] = useState(0);
+  const [paymentReceivedNotes, setPaymentReceivedNotes] = useState("");
+
   const setField = <K extends keyof CustomerPayload>(key: K, value: CustomerPayload[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
@@ -193,6 +196,8 @@ const CustomerFormPage: React.FC = () => {
         business_name: form.business_name?.trim() || null,
         advance_payment: isNew ? form.advance_payment : undefined,
         advance_payment_notes: isNew ? form.advance_payment_notes : undefined,
+        payment_received: !isNew && paymentReceived > 0 ? paymentReceived : undefined,
+        payment_received_notes: !isNew && paymentReceived > 0 ? paymentReceivedNotes || null : undefined,
       };
       if (isNew) return createCustomer(payload);
       return updateCustomer(customerId!, payload);
@@ -527,6 +532,23 @@ const CustomerFormPage: React.FC = () => {
                 InputLabelProps={{ shrink: true }}
               />
             </Grid>
+            {!isNew && (
+              <Grid item xs={12} sm={6} md={4}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Credit Balance"
+                  type="number"
+                  value={form.net_balance ?? 0}
+                  onChange={(e) => setField("net_balance", parseFloat(e.target.value) || 0)}
+                  helperText="Amount the customer owes (debtor balance)"
+                  InputProps={{ startAdornment: <InputAdornment position="start">Rs</InputAdornment> }}
+                  inputProps={{ min: 0, step: "0.01" }}
+                  sx={fieldSx}
+                  InputLabelProps={{ shrink: true }}
+                />
+              </Grid>
+            )}
             <Grid item xs={12}>
               <TextField
                 fullWidth
@@ -667,6 +689,54 @@ const CustomerFormPage: React.FC = () => {
                   minRows={2}
                   value={form.advance_payment_notes ?? ""}
                   onChange={(e) => setField("advance_payment_notes", e.target.value)}
+                  sx={fieldSx}
+                  InputLabelProps={{ shrink: true }}
+                />
+              </Grid>
+            </Grid>
+          </CustomerSection>
+        )}
+
+        {!isNew && (form.net_balance ?? 0) > 0 && (
+          <CustomerSection title="Settle Credit Balance">
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Record a payment to reduce this customer&apos;s outstanding balance. Credit sales with payment method
+              &quot;Credit&quot; add to this balance automatically.
+            </Typography>
+            <Grid container spacing={2}>
+              <Grid item xs={12} sm={6}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Payment Received"
+                  type="number"
+                  value={paymentReceived}
+                  onChange={(e) => setPaymentReceived(parseFloat(e.target.value) || 0)}
+                  InputProps={{ startAdornment: <InputAdornment position="start">Rs</InputAdornment> }}
+                  inputProps={{ min: 0, max: form.net_balance ?? 0, step: "0.01" }}
+                  sx={fieldSx}
+                  InputLabelProps={{ shrink: true }}
+                />
+              </Grid>
+              <Grid item xs={12} sm={6} sx={{ display: "flex", alignItems: "center" }}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => setPaymentReceived(form.net_balance ?? 0)}
+                  sx={{ textTransform: "none" }}
+                >
+                  Settle full balance (Rs {(form.net_balance ?? 0).toLocaleString("en-LK", { minimumFractionDigits: 2 })})
+                </Button>
+              </Grid>
+              <Grid item xs={12}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Payment Note"
+                  multiline
+                  minRows={2}
+                  value={paymentReceivedNotes}
+                  onChange={(e) => setPaymentReceivedNotes(e.target.value)}
                   sx={fieldSx}
                   InputLabelProps={{ shrink: true }}
                 />

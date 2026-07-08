@@ -10,6 +10,8 @@ export interface PurchaseLineItem {
   line_total: number;
   expiry_date?: string | null;
   item_batch_id?: number | null;
+  purchased_qty?: number;
+  returned_qty?: number;
 }
 
 export interface PurchaseDetailLine {
@@ -22,6 +24,19 @@ export interface PurchaseDetailLine {
   amount: number;
 }
 
+export interface PurchaseReturnQtySummary {
+  purchased_qty: number;
+  returned_qty: number;
+  remaining_qty: number;
+  lines?: {
+    item_number?: string | null;
+    description: string;
+    purchased_qty: number;
+    returned_qty: number;
+    remaining_qty: number;
+  }[];
+}
+
 export interface Purchase {
   id: number;
   purchase_type: string;
@@ -31,6 +46,12 @@ export interface Purchase {
   invoice_id: string;
   supplier_id: number | null;
   supplier_name: string;
+  returned_from_purchase_id?: number | null;
+  has_return?: boolean;
+  has_partial_return?: boolean;
+  return_status?: "none" | "partial" | "full";
+  remaining_return_items?: PurchaseLineItem[];
+  return_qty_summary?: PurchaseReturnQtySummary;
   sub_total: number;
   discount: number;
   amount: number;
@@ -45,6 +66,7 @@ export interface Purchase {
 
 export interface PurchasesListResponse {
   purchases: Purchase[];
+  returned_purchase_ids?: number[];
   summary: {
     total_purchases: number;
     total_purchase_amount: number;
@@ -69,6 +91,7 @@ export type PurchasePayload = {
   bank_id?: number | null;
   cheque_number?: string | null;
   notes?: string | null;
+  returned_from_purchase_id?: number | null;
   items?: PurchaseLineItem[];
 };
 
@@ -88,6 +111,7 @@ export async function getPurchases(
   });
   return {
     purchases: res.data.data,
+    returned_purchase_ids: res.data.returned_purchase_ids ?? [],
     summary: res.data.summary ?? { total_purchases: 0, total_purchase_amount: 0 },
     purchase_types: res.data.filters?.purchase_types ?? ["1001"],
     locations: res.data.filters?.locations ?? ["Main Location"],

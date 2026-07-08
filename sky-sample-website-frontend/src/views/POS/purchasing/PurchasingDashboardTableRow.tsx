@@ -8,14 +8,16 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
+import ReplayIcon from "@mui/icons-material/Replay";
 import type { Purchase } from "../../../api/purchasesApi";
 import { formatDashboardRs } from "../shared/dashboardShared";
-import { WALK_IN_SUPPLIER_LABEL } from "./purchaseConstants";
+import { canReturnPurchase, isReturnPurchase, purchaseReturnStatusLabel, purchaseTypeLabel, WALK_IN_SUPPLIER_LABEL } from "./purchaseConstants";
 
 interface PurchaseDetailLine {
   item_number?: string | null;
@@ -29,15 +31,33 @@ interface PurchaseDetailLine {
 
 interface PurchasingDashboardTableRowProps {
   purchase: Purchase & { purchase_datetime?: string; details?: PurchaseDetailLine[] };
+  onReturn?: (purchase: Purchase) => void;
   onOpenMenu: (event: React.MouseEvent<HTMLElement>, purchase: Purchase) => void;
 }
 
 const PurchasingDashboardTableRow: React.FC<PurchasingDashboardTableRowProps> = ({
   purchase,
+  onReturn,
   onOpenMenu,
 }) => {
   const [open, setOpen] = useState(false);
   const details = purchase.details ?? [];
+
+  const isReturn = isReturnPurchase(purchase.purchase_type);
+  const returnStatusLabel = purchaseReturnStatusLabel(purchase);
+  const returnSummary = purchase.return_qty_summary;
+  const returnStatusDisplay =
+    returnStatusLabel &&
+    returnSummary &&
+    returnSummary.remaining_qty > 0 &&
+    !purchase.has_return
+      ? `${returnStatusLabel} (${returnSummary.remaining_qty} left)`
+      : returnStatusLabel;
+  const returnStatusTooltip = purchase.has_return
+    ? "Fully returned — cannot return again"
+    : returnSummary
+      ? `Purchased ${returnSummary.purchased_qty} · Returned ${returnSummary.returned_qty} · Remaining ${returnSummary.remaining_qty}`
+      : "Partially returned — remaining qty can still be returned";
 
   return (
     <>
@@ -50,23 +70,59 @@ const PurchasingDashboardTableRow: React.FC<PurchasingDashboardTableRowProps> = 
         <TableCell>{purchase.purchase_datetime ?? purchase.purchase_date}</TableCell>
         <TableCell sx={{ fontWeight: 600 }}>{purchase.invoice_id}</TableCell>
         <TableCell>{purchase.supplier_name || WALK_IN_SUPPLIER_LABEL}</TableCell>
-        <TableCell>{purchase.purchase_type}</TableCell>
+        <TableCell>{purchaseTypeLabel(purchase.purchase_type)}</TableCell>
         <TableCell>{purchase.location}</TableCell>
         <TableCell align="right">{formatDashboardRs(purchase.discount)}</TableCell>
-        <TableCell align="right" sx={{ fontWeight: 700, color: "error.main" }}>
+        <TableCell align="right" sx={{ fontWeight: 700, color: isReturn ? "success.main" : "error.main" }}>
           {formatDashboardRs(purchase.amount)}
         </TableCell>
         <TableCell>{purchase.payment_method ?? "Cash"}</TableCell>
         <TableCell align="center">
-          <IconButton size="small" onClick={(e) => onOpenMenu(e, purchase)}>
-            <MoreHorizIcon />
-          </IconButton>
+          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}>
+            {canReturnPurchase(purchase) && onReturn && !isReturn && (
+              <Tooltip title="Return purchase">
+                <IconButton
+                  size="small"
+                  onClick={() => onReturn(purchase)}
+                  sx={{ color: "error.main" }}
+                  aria-label="return purchase"
+                >
+                  <ReplayIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+            {returnStatusDisplay && !isReturn && (
+              <Tooltip title={returnStatusTooltip}>
+                <Typography
+                  component="span"
+                  variant="caption"
+                  sx={{
+                    color: purchase.has_return ? "text.disabled" : "warning.main",
+                    px: 0.5,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {returnStatusDisplay}
+                </Typography>
+              </Tooltip>
+            )}
+            <IconButton size="small" onClick={(e) => onOpenMenu(e, purchase)}>
+              <MoreHorizIcon />
+            </IconButton>
+          </Box>
         </TableCell>
       </TableRow>
       <TableRow>
         <TableCell colSpan={10} sx={{ py: 0, bgcolor: "#fafafa" }}>
           <Collapse in={open} timeout="auto" unmountOnExit>
             <Box sx={{ py: 2, px: 1 }}>
+              {returnSummary && (purchase.has_partial_return || purchase.has_return) ? (
+                <Typography variant="body2" sx={{ mb: 1.5, color: purchase.has_return ? "text.secondary" : "warning.dark" }}>
+                  Return summary: Purchased <strong>{returnSummary.purchased_qty}</strong>
+                  {" · "}Returned <strong>{returnSummary.returned_qty}</strong>
+                  {" · "}Remaining <strong>{returnSummary.remaining_qty}</strong>
+                </Typography>
+              ) : null}
               <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700, color: "text.secondary" }}>
                 Line items
                 {purchase.notes ? ` · ${purchase.notes}` : ""}

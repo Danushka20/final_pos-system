@@ -54,7 +54,7 @@ const PaymentDashboardTableRow: React.FC<PaymentDashboardTableRowProps> = ({
             sx={{ fontWeight: 600, fontSize: "0.7rem" }}
           />
         </TableCell>
-        <TableCell>{payment.receipt_type}</TableCell>
+        <TableCell>{payment.source_label ?? payment.receipt_type}</TableCell>
         <TableCell>{payment.source_label ?? "—"}</TableCell>
         <TableCell>{payment.payment_method}</TableCell>
         <TableCell>{payment.location}</TableCell>

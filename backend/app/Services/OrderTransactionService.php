@@ -212,6 +212,16 @@ class OrderTransactionService
             : round($subTotal - $discount + $serviceCharge, 2);
 
         $paymentMethod = trim((string) ($payload['payment_method'] ?? $existing?->payment_method ?? 'Cash'));
+
+        if (
+            strtolower($paymentMethod) === 'credit'
+            && $orderStatus === self::ORDER_STATUS_COMPLETED
+            && empty($payload['customer_id'])
+            && !$existing?->customer_id
+        ) {
+            throw new Exception('Select a customer for credit sales so the balance can be tracked.');
+        }
+
         $cardCharge = 0.0;
         if ($this->isCardPayment($paymentMethod)) {
             $percent = (float) $settings['credit_debit_card_payment_charges_percent'];
@@ -219,6 +229,7 @@ class OrderTransactionService
         }
 
         $payload['order_status'] = $orderStatus;
+        $payload['transaction_type'] = $transactionType;
         $payload['pricing_mode'] = $pricingMode;
         $payload['service_charge'] = $serviceCharge;
         $payload['card_payment_charge'] = $cardCharge;
@@ -362,6 +373,14 @@ class OrderTransactionService
                 $line['additional_details'] = trim((string) ($row['additional_details'] ?? '')) ?: null;
             }
 
+            $inventoryLocation = trim((string) ($row['inventory_location'] ?? ''));
+            if ($inventoryLocation === '' && $item) {
+                $inventoryLocation = trim((string) ($item->location ?? ''));
+            }
+            if ($inventoryLocation !== '') {
+                $line['inventory_location'] = $inventoryLocation;
+            }
+
             $normalized[] = $line;
         }
 
@@ -377,7 +396,13 @@ class OrderTransactionService
 
     private function isCardPayment(string $method): bool
     {
-        $lower = strtolower($method);
+        $lower = strtolower(trim($method));
+
+        // Plain "Credit" is a debt sale (pay later), not a card payment.
+        if ($lower === 'credit') {
+            return false;
+        }
+
         foreach (self::CARD_PAYMENT_KEYWORDS as $keyword) {
             if (str_contains($lower, $keyword)) {
                 return true;

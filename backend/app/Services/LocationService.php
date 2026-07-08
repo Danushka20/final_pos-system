@@ -158,7 +158,7 @@ class LocationService
     /**
      * Increase branch stock (purchase, or restore after sale delete/edit).
      *
-     * @param  array<int, array{item_id: ?int, qty: float, unit_price?: float}>  $lines
+     * @param  array<int, array{item_id: ?int, qty: float, unit_price?: float, inventory_location?: string|null}>  $lines
      */
     public function addStockForLines(int $companyId, array $lines, string $branchLocation): void
     {
@@ -173,7 +173,11 @@ class LocationService
                 continue;
             }
 
-            $item = $this->resolveStockItemAtLocation($source, $branchLocation);
+            $lineLocation = $this->normalize(
+                $line['inventory_location'] ?? $branchLocation
+            );
+
+            $item = $this->resolveStockItemAtLocation($source, $lineLocation);
 
             if (!empty($line['item_batch_id'])) {
                 $this->restoreStockToBatch($item, (int) $line['item_batch_id'], (float) $line['qty']);
@@ -195,7 +199,7 @@ class LocationService
     /**
      * Decrease branch stock (sale, or reverse a purchase on delete/edit).
      *
-     * @param  array<int, array{item_id: ?int, qty: float}>  $lines
+     * @param  array<int, array{item_id: ?int, qty: float, inventory_location?: string|null}>  $lines
      */
     public function removeStockForLines(
         int $companyId,
@@ -214,19 +218,23 @@ class LocationService
                 continue;
             }
 
-            $item = $source->location === $branchLocation
+            $lineLocation = $this->normalize(
+                $line['inventory_location'] ?? $branchLocation
+            );
+
+            $item = $source->location === $lineLocation
                 ? $source
                 : Item::where('company_id', $companyId)
                     ->where('item_number', $source->item_number)
-                    ->where('location', $branchLocation)
+                    ->where('location', $lineLocation)
                     ->first();
 
             if (!$item) {
                 if ($allowNegativeInventory) {
-                    $item = $this->resolveStockItemAtLocation($source, $branchLocation);
+                    $item = $this->resolveStockItemAtLocation($source, $lineLocation);
                 } else {
                     throw new Exception(
-                        "Item {$source->item_number} has no stock record at {$branchLocation}."
+                        "Item {$source->item_number} has no stock record at {$lineLocation}."
                     );
                 }
             }

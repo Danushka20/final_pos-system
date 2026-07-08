@@ -1,9 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   Grid,
   InputAdornment,
@@ -15,8 +19,9 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import PrintIcon from "@mui/icons-material/Print";
 import SaveIcon from "@mui/icons-material/Save";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 import PageTitle from "../../../components/PageTitle";
@@ -24,10 +29,13 @@ import {
   createSale,
   getNextSalesId,
   getSale,
+  getSaleReceipt,
   getSales,
   getSalesPosContext,
   updateSale,
+  type Sale,
   type SalePayload,
+  type SaleReceiptApiPayload,
 } from "../../../api/salesApi";
 import { getCustomers } from "../../../api/customersApi";
 import { getFriendlyErrorMessage } from "../../../utils/getFriendlyErrorMessage";
@@ -38,12 +46,14 @@ import SaleLineItemsSection, {
   linesToPayload,
   type SaleLineDraft,
 } from "./SaleLineItemsSection";
-import { DEFAULT_TRANSACTION_TYPE, SALES_TYPES } from "./saleConstants";
+import { DEFAULT_TRANSACTION_TYPE, SALES_TYPES, TRANSACTION_TYPE_RETURN, canReturnSale, isReturnTransaction, transactionTypeLabel } from "./saleConstants";
 import { emptySaleForm, formatSaleRs, SALES_BASE } from "./saleFormUtils";
 import SaleOfferSection from "./SaleOfferSection";
 import { filterOffersForPricingMode } from "./posProductOffers";
 import { pricingModeFromSalesType } from "./posSalePricing";
+import SaleReturnInvoicePicker from "./SaleReturnInvoicePicker";
 import { useSaleOfferEngine } from "./useSaleOfferEngine";
+import { printSaleReceiptFromApi } from "./saleReceiptPrint";
 
 const pageSx = {
   width: "100%",
@@ -52,8 +62,14 @@ const pageSx = {
   boxSizing: "border-box" as const,
 };
 
+type SaleReturnLocationState = {
+  returnFromSale?: Sale;
+};
+
 const SaleFormPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const isNew = !id || id === "new";
   const saleId = isNew ? null : Number(id);
   const navigate = useNavigate();
@@ -68,6 +84,70 @@ const SaleFormPage: React.FC = () => {
     products?: string;
   }>({});
   const [offerDiscount, setOfferDiscount] = useState(0);
+  const [sourceSaleId, setSourceSaleId] = useState<number | null>(null);
+  const sourceSaleIdRef = useRef<number | null>(null);
+  const [loadingReturnSource, setLoadingReturnSource] = useState(false);
+  const loadedReturnSourceIdRef = useRef<number | null>(null);
+  const [savedReturn, setSavedReturn] = useState<{
+    sale: Sale;
+    receipt?: SaleReceiptApiPayload;
+  } | null>(null);
+  const [printingReturnReceipt, setPrintingReturnReceipt] = useState(false);
+
+  const applyReturnFromSale = (full: Sale) => {
+    if (isReturnTransaction(full.transaction_type)) {
+      enqueueSnackbar("This invoice is already a return", { variant: "warning" });
+      return false;
+    }
+    if (full.has_return) {
+      enqueueSnackbar("This invoice has been fully returned.", { variant: "warning" });
+      return false;
+    }
+    if (!canReturnSale(full)) {
+      enqueueSnackbar("Nothing left to return on this invoice.", { variant: "warning" });
+      return false;
+    }
+    const returnLines =
+      full.remaining_return_items && full.remaining_return_items.length > 0
+        ? full.remaining_return_items
+        : full.has_partial_return || full.return_status === "partial"
+          ? null
+          : full.items;
+    if (!returnLines?.length) {
+      enqueueSnackbar(
+        full.has_partial_return || full.return_status === "partial"
+          ? "Could not load remaining return quantities. Please refresh and try again."
+          : "Nothing left to return on this invoice.",
+        { variant: "warning" }
+      );
+      return false;
+    }
+    sourceSaleIdRef.current = full.id;
+    setSourceSaleId(full.id);
+    setLines(linesFromSale(returnLines));
+    setOfferDiscount(0);
+    setForm((prev) => ({
+      ...prev,
+      transaction_type: TRANSACTION_TYPE_RETURN,
+      customer_id: full.customer_id,
+      customer_name: full.customer_name ?? prev.customer_name ?? "",
+      location: full.location,
+      sales_type: full.sales_type,
+      pricing_mode: full.pricing_mode ?? pricingModeFromSalesType(full.sales_type),
+      payment_method: full.payment_method ?? "Cash",
+      discount: full.discount ?? 0,
+      service_charge: full.service_charge ?? 0,
+      offer_id: null,
+      offer_promo_code: null,
+      notes: `Return for invoice ${full.sales_id}`,
+    }));
+    const totalRemaining = returnLines.reduce((sum, line) => sum + Number(line.qty ?? 0), 0);
+    enqueueSnackbar(
+      `Loaded ${returnLines.length} item(s) — ${totalRemaining} unit(s) remaining to return from ${full.sales_id}`,
+      { variant: "info" }
+    );
+    return true;
+  };
 
   const { data: filterData } = useQuery({
     queryKey: ["sales", "form-filters"],
@@ -122,6 +202,85 @@ const SaleFormPage: React.FC = () => {
   }, [isNew]);
 
   useEffect(() => {
+    if (!isNew) return;
+
+    const isReturn =
+      searchParams.get("type") === "return" ||
+      searchParams.get("transaction_type") === TRANSACTION_TYPE_RETURN;
+    const sourceIdParam = searchParams.get("sourceSaleId");
+    const sourceId = sourceIdParam ? Number(sourceIdParam) : NaN;
+    const stateSale = (location.state as SaleReturnLocationState | null)?.returnFromSale;
+    const targetId = !Number.isNaN(sourceId) ? sourceId : stateSale?.id;
+
+    if (isReturn) {
+      setForm((prev) =>
+        prev.transaction_type === TRANSACTION_TYPE_RETURN
+          ? prev
+          : { ...prev, transaction_type: TRANSACTION_TYPE_RETURN }
+      );
+    }
+
+    if (!isReturn && (targetId == null || Number.isNaN(targetId))) return;
+    if (targetId != null && loadedReturnSourceIdRef.current === targetId) return;
+
+    const finishReturnNavigation = () => {
+      if (searchParams.toString()) {
+        setSearchParams({}, { replace: true });
+      }
+      if (stateSale) {
+        navigate(location.pathname, { replace: true, state: {} });
+      }
+    };
+
+    const loadReturnSource = async () => {
+      if (targetId == null || Number.isNaN(targetId)) {
+        if (isReturn) finishReturnNavigation();
+        return;
+      }
+
+      loadedReturnSourceIdRef.current = targetId;
+      setLoadingReturnSource(true);
+      try {
+        const full = await getSale(targetId);
+        if (isReturnTransaction(full.transaction_type)) {
+          enqueueSnackbar("This invoice is already a return", { variant: "warning" });
+          loadedReturnSourceIdRef.current = null;
+          return;
+        }
+        if (!canReturnSale(full)) {
+          enqueueSnackbar(
+            full.has_return
+              ? "This invoice has been fully returned."
+              : "Nothing left to return on this invoice.",
+            { variant: "warning" }
+          );
+          loadedReturnSourceIdRef.current = null;
+          return;
+        }
+        applyReturnFromSale(full);
+      } catch (err: unknown) {
+        loadedReturnSourceIdRef.current = null;
+        enqueueSnackbar(getFriendlyErrorMessage(err, "Could not load invoice"), {
+          variant: "error",
+        });
+      } finally {
+        setLoadingReturnSource(false);
+        finishReturnNavigation();
+      }
+    };
+
+    void loadReturnSource();
+  }, [
+    isNew,
+    searchParams,
+    location.state,
+    location.pathname,
+    navigate,
+    setSearchParams,
+    enqueueSnackbar,
+  ]);
+
+  useEffect(() => {
     if (!existing) return;
     setForm({
       transaction_type: existing.transaction_type,
@@ -146,6 +305,21 @@ const SaleFormPage: React.FC = () => {
     () => lines.reduce((sum, l) => sum + (l.line_total || 0), 0),
     [lines]
   );
+
+  const isReturnSaleForm = isReturnTransaction(form.transaction_type);
+
+  const returnLineTotals = useMemo(() => {
+    if (!isReturnSaleForm) return null;
+    return lines.reduce(
+      (acc, line) => ({
+        sold: acc.sold + Number(line.sold_qty ?? line.qty ?? 0),
+        returned: acc.returned + Number(line.returned_qty ?? 0),
+        remaining: acc.remaining + Number(line.max_return_qty ?? line.qty ?? 0),
+        returning: acc.returning + Number(line.qty ?? 0),
+      }),
+      { sold: 0, returned: 0, remaining: 0, returning: 0 }
+    );
+  }, [isReturnSaleForm, lines]);
 
   useEffect(() => {
     if (lines.length > 0) {
@@ -210,26 +384,38 @@ const SaleFormPage: React.FC = () => {
         cust?.first_name ||
         null;
 
+      const savingReturn = isReturnTransaction(form.transaction_type);
+
       const payload: SalePayload = {
         ...form,
+        transaction_type: savingReturn ? TRANSACTION_TYPE_RETURN : (form.transaction_type ?? DEFAULT_TRANSACTION_TYPE),
+        returned_from_sale_id: savingReturn ? (sourceSaleIdRef.current ?? sourceSaleId) : null,
         sub_total: lines.length > 0 ? linesSubTotal : form.sub_total,
         net_amount: computedAmount,
-        offer_id: form.offer_id ?? null,
-        offer_applied: Boolean(form.offer_id),
-        offer_promo_code: form.offer_promo_code?.trim()
-          ? form.offer_promo_code.trim().toUpperCase()
-          : null,
+        offer_id: savingReturn ? null : (form.offer_id ?? null),
+        offer_applied: savingReturn ? false : Boolean(form.offer_id),
+        offer_promo_code: savingReturn
+          ? null
+          : form.offer_promo_code?.trim()
+            ? form.offer_promo_code.trim().toUpperCase()
+            : null,
         items: linesToPayload(lines),
         customer_name: customerName,
       };
       if (isNew) {
-        const { sale } = await createSale(payload);
-        return sale;
+        return createSale(payload);
       }
-      return updateSale(saleId!, payload);
+      const sale = await updateSale(saleId!, payload);
+      return { sale };
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
+      const saved = result.sale;
       invalidatePosQueries(queryClient);
+      const wasReturn = isReturnTransaction(saved.transaction_type);
+      if (wasReturn) {
+        setSavedReturn({ sale: saved, receipt: result.receipt });
+        return;
+      }
       enqueueSnackbar(isNew ? "Sale created" : "Sale updated", { variant: "success" });
       navigate(SALES_BASE);
     },
@@ -241,6 +427,27 @@ const SaleFormPage: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (validate()) saveMutation.mutate();
+  };
+
+  const printSavedReturnReceipt = async () => {
+    if (!savedReturn) return;
+    setPrintingReturnReceipt(true);
+    try {
+      const receipt =
+        savedReturn.receipt ?? (await getSaleReceipt(savedReturn.sale.id));
+      printSaleReceiptFromApi(receipt);
+    } catch (err: unknown) {
+      enqueueSnackbar(getFriendlyErrorMessage(err, "Could not print return receipt"), {
+        variant: "error",
+      });
+    } finally {
+      setPrintingReturnReceipt(false);
+    }
+  };
+
+  const finishAfterReturn = () => {
+    setSavedReturn(null);
+    navigate(SALES_BASE, { state: { transactionTypeFilter: TRANSACTION_TYPE_RETURN } });
   };
 
   if (!isNew && loadingSale) {
@@ -261,6 +468,40 @@ const SaleFormPage: React.FC = () => {
       </Box>
     );
   }
+
+  const isReturnSale = isReturnSaleForm;
+
+  const loadReturnFromInvoice = async (sale: Sale) => {
+    setLoadingReturnSource(true);
+    try {
+      const full = await getSale(sale.id);
+      loadedReturnSourceIdRef.current = full.id;
+      applyReturnFromSale(full);
+    } catch (err: unknown) {
+      enqueueSnackbar(getFriendlyErrorMessage(err, "Could not load invoice"), {
+        variant: "error",
+      });
+    } finally {
+      setLoadingReturnSource(false);
+    }
+  };
+
+  const handleReturnCustomerChange = (cid: number | null, name: string) => {
+    loadedReturnSourceIdRef.current = null;
+    sourceSaleIdRef.current = null;
+    setSourceSaleId(null);
+    setLines([]);
+    setOfferDiscount(0);
+    setForm((prev) => ({
+      ...prev,
+      customer_id: cid,
+      customer_name: name,
+      discount: 0,
+      offer_id: null,
+      offer_promo_code: null,
+      notes: "",
+    }));
+  };
 
   return (
     <Box sx={pageSx}>
@@ -293,7 +534,7 @@ const SaleFormPage: React.FC = () => {
           }}
         >
           <PageTitle
-            title={isNew ? "Add Sale" : "Edit Sale"}
+            title={isNew ? (isReturnSale ? "Sales Return" : "Add Sale") : "Edit Sale"}
             subtitle="Sales ID, customer, products, and amounts"
           />
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -319,13 +560,36 @@ const SaleFormPage: React.FC = () => {
                 "&:hover": { bgcolor: "var(--pallet-main-blue)" },
               }}
             >
-              {saveMutation.isPending ? "Saving…" : isNew ? "Add Sale" : "Update Sale"}
+              {saveMutation.isPending ? "Saving…" : isNew ? (isReturnSale ? "Save Return" : "Add Sale") : "Update Sale"}
             </Button>
           </Box>
         </Box>
       </Box>
 
       <form id="sale-form" onSubmit={handleSubmit}>
+        {isReturnSale && isNew && returnLineTotals && sourceSaleId ? (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            Sold: <strong>{returnLineTotals.sold}</strong>
+            {" · "}Already returned: <strong>{returnLineTotals.returned}</strong>
+            {" · "}Remaining to return: <strong>{returnLineTotals.remaining}</strong>
+            {" · "}This return: <strong>{returnLineTotals.returning}</strong>
+          </Alert>
+        ) : null}
+        {isReturnSale && isNew && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            {sourceSaleId
+              ? "Original invoice loaded — adjust return quantities (partial returns allowed), then save. Stock goes back to inventory."
+              : "Select the customer, click their original sale invoice, then save the return. You can return part of the qty and return the rest later."}
+          </Alert>
+        )}
+        {loadingReturnSource && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
+            <CircularProgress size={22} sx={{ color: "var(--pallet-blue)" }} />
+            <Typography variant="body2" color="text.secondary">
+              Loading original invoice…
+            </Typography>
+          </Box>
+        )}
         <Grid container spacing={2} alignItems="flex-start">
           <Grid item xs={12} lg={7}>
             <SaleSection title="General Information">
@@ -341,7 +605,7 @@ const SaleFormPage: React.FC = () => {
                     >
                       {transactionTypes.map((t) => (
                         <MenuItem key={t} value={t}>
-                          {t}
+                          {transactionTypeLabel(t)}
                         </MenuItem>
                       ))}
                     </Select>
@@ -419,10 +683,10 @@ const SaleFormPage: React.FC = () => {
               </Grid>
             </SaleSection>
 
-            <SaleSection title="Customer (optional)">
+            <SaleSection title={isReturnSale ? "Customer" : "Customer (optional)"}>
               <Grid container spacing={2}>
                 <Grid item xs={12} sm={6}>
-                  <FormControl fullWidth size="small" sx={fieldSx}>
+                  <FormControl fullWidth size="small" sx={fieldSx} required={isReturnSale}>
                     <InputLabel shrink>Customer</InputLabel>
                     <Select
                       label="Customer"
@@ -430,18 +694,23 @@ const SaleFormPage: React.FC = () => {
                       onChange={(e) => {
                         const cid = e.target.value === "" ? null : Number(e.target.value);
                         const c = customers.find((x) => x.id === cid);
-                        setForm((prev) => ({
-                          ...prev,
-                          customer_id: cid,
-                          customer_name:
-                            c?.customer_name || c?.business_name || c?.first_name || "",
-                        }));
+                        const name =
+                          c?.customer_name || c?.business_name || c?.first_name || "";
+                        if (isReturnSale) {
+                          handleReturnCustomerChange(cid, name);
+                        } else {
+                          setForm((prev) => ({
+                            ...prev,
+                            customer_id: cid,
+                            customer_name: name,
+                          }));
+                        }
                       }}
                       displayEmpty
                       notched
                     >
                       <MenuItem value="">
-                        <em>Walk-in / no customer</em>
+                        <em>{isReturnSale ? "Select customer" : "Walk-in / no customer"}</em>
                       </MenuItem>
                       {customers.map((c) => (
                         <MenuItem key={c.id} value={c.id}>
@@ -463,6 +732,16 @@ const SaleFormPage: React.FC = () => {
                   />
                 </Grid>
               </Grid>
+              {isReturnSale && isNew && (
+                <Box sx={{ mt: 2 }}>
+                  <SaleReturnInvoicePicker
+                    customerId={form.customer_id}
+                    selectedSaleId={sourceSaleId}
+                    onSelect={loadReturnFromInvoice}
+                    loadingSelection={loadingReturnSource}
+                  />
+                </Box>
+              )}
             </SaleSection>
 
             <Box sx={{ mt: 0 }}>
@@ -478,6 +757,7 @@ const SaleFormPage: React.FC = () => {
                   if (errors.products) setErrors((p) => ({ ...p, products: undefined }));
                 }}
                 locationFilter={form.location}
+                returnMode={isReturnSale && isNew}
               />
             </Box>
           </Grid>
@@ -519,7 +799,7 @@ const SaleFormPage: React.FC = () => {
                     sx={fieldSx}
                   />
                 </Grid>
-                {allowOffers && (
+                {allowOffers && !isReturnSale && (
                   <Grid item xs={12}>
                     <SaleOfferSection
                       allowOffers={allowOffers}
@@ -650,10 +930,41 @@ const SaleFormPage: React.FC = () => {
               "&:hover": { bgcolor: "var(--pallet-main-blue)" },
             }}
           >
-            {saveMutation.isPending ? "Saving…" : isNew ? "Add Sale" : "Update Sale"}
+            {saveMutation.isPending ? "Saving…" : isNew ? (isReturnSale ? "Save Return" : "Add Sale") : "Update Sale"}
           </Button>
         </Box>
       </form>
+
+      <Dialog open={savedReturn != null} onClose={finishAfterReturn} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Return saved</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Return <strong>{savedReturn?.sale.sales_id}</strong> was recorded. If any quantity remains
+            on the original sale, you can process another partial return later. View returns under{" "}
+            <strong>Transaction Type → Return</strong> on the Sales Dashboard.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2, gap: 1 }}>
+          <Button onClick={finishAfterReturn} sx={{ textTransform: "none" }}>
+            Done
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void printSavedReturnReceipt()}
+            disabled={printingReturnReceipt}
+            startIcon={
+              printingReturnReceipt ? (
+                <CircularProgress size={18} color="inherit" />
+              ) : (
+                <PrintIcon />
+              )
+            }
+            sx={{ textTransform: "none", bgcolor: "var(--pallet-blue)" }}
+          >
+            Print return receipt
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

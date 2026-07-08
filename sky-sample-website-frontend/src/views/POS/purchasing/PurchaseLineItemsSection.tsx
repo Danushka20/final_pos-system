@@ -20,7 +20,11 @@ import type { PurchaseLineItem } from "../../../api/purchasesApi";
 import PurchaseCatalogPicker from "./PurchaseCatalogPicker";
 import { formatPurchaseRs } from "./purchaseFormUtils";
 
-export type PurchaseLineDraft = PurchaseLineItem & { key: string };
+export type PurchaseLineDraft = PurchaseLineItem & {
+  key: string;
+  /** Max qty allowed on this return line (remaining from original purchase). */
+  max_return_qty?: number;
+};
 
 function newLineKey(): string {
   return `line-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -212,12 +216,44 @@ const PurchaseLineItemsSection: React.FC<PurchaseLineItemsSectionProps> = ({
 export default PurchaseLineItemsSection;
 
 export function linesToPayload(lines: PurchaseLineDraft[]): PurchaseLineItem[] {
-  return lines.map(({ key: _key, ...rest }) => rest);
+  return lines.map(({ key: _key, id: _purchaseLineId, max_return_qty: _max, ...rest }) => {
+    const itemId =
+      rest.item_id != null && Number.isFinite(Number(rest.item_id)) && Number(rest.item_id) > 0
+        ? Number(rest.item_id)
+        : null;
+
+    return {
+      item_id: itemId,
+      item_number: rest.item_number ?? null,
+      description: rest.description,
+      qty: rest.qty,
+      unit_price: rest.unit_price,
+      line_total: rest.line_total,
+      expiry_date: rest.expiry_date ?? null,
+    };
+  });
 }
 
 export function linesFromPurchase(items: PurchaseLineItem[] | undefined): PurchaseLineDraft[] {
-  return (items ?? []).map((line) => ({
-    ...line,
-    key: line.id ? `line-${line.id}` : newLineKey(),
-  }));
+  return (items ?? []).map((line) => {
+    const remaining =
+      line.qty != null && Number.isFinite(Number(line.qty)) ? Number(line.qty) : 0;
+
+    return {
+      item_id:
+        line.item_id != null && Number.isFinite(Number(line.item_id)) && Number(line.item_id) > 0
+          ? Number(line.item_id)
+          : null,
+      item_number: line.item_number ?? null,
+      description: line.description,
+      qty: remaining,
+      unit_price: line.unit_price,
+      line_total: line.line_total ?? roundLine(remaining * line.unit_price),
+      expiry_date: line.expiry_date ?? null,
+      purchased_qty: line.purchased_qty,
+      returned_qty: line.returned_qty,
+      max_return_qty: remaining,
+      key: line.id ? `line-${line.id}` : newLineKey(),
+    };
+  });
 }

@@ -1,11 +1,9 @@
 import React, { useMemo } from "react";
 import {
   Box,
-  Button,
   Chip,
   CircularProgress,
   Grid,
-  Paper,
   Table,
   TableBody,
   TableCell,
@@ -18,12 +16,14 @@ import {
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import PaymentIcon from "@mui/icons-material/Payment";
 import InventoryIcon from "@mui/icons-material/Inventory";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
 import PeopleIcon from "@mui/icons-material/People";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import ShoppingBagIcon from "@mui/icons-material/ShoppingBag";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import LocalShippingIcon from "@mui/icons-material/LocalShipping";
-import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
+import PauseCircleOutlineIcon from "@mui/icons-material/PauseCircleOutline";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { Link } from "react-router";
 import {
   Area,
@@ -37,6 +37,16 @@ import {
 import { getPosDashboard, type PosRecentTransaction } from "../../api/posDashboardApi";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { LIVE_REFETCH_MS } from "../../constants/liveQuery";
+import {
+  DashboardHero,
+  DashboardHeroButton,
+  DashboardPage,
+  DashboardQuickLinks,
+  DashboardSection,
+  KpiGrid,
+  ModernKpiCard,
+  ModernStatTile,
+} from "./shared/ModernDashboardComponents";
 
 function formatRs(amount: number): string {
   return `Rs ${amount.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -74,79 +84,6 @@ function getTxType(tx: PosRecentTransaction): PosRecentTransaction["type"] {
   return "sale";
 }
 
-interface KpiCardProps {
-  title: string;
-  value: string;
-  subtitle?: string;
-  icon: React.ReactNode;
-  accent: string;
-  to?: string;
-}
-
-const KpiCard: React.FC<KpiCardProps> = ({ title, value, subtitle, icon, accent, to }) => {
-  const content = (
-    <Paper
-      elevation={0}
-      sx={{
-        p: 2.5,
-        height: "100%",
-        borderRadius: 3,
-        border: "1px solid",
-        borderColor: alpha(accent, 0.2),
-        background: `linear-gradient(135deg, ${alpha(accent, 0.08)} 0%, #fff 60%)`,
-        transition: "transform 0.2s, box-shadow 0.2s",
-        ...(to && {
-          cursor: "pointer",
-          "&:hover": {
-            transform: "translateY(-2px)",
-            boxShadow: `0 12px 28px ${alpha(accent, 0.15)}`,
-          },
-        }),
-      }}
-    >
-      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-        <Box>
-          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600, mb: 0.5 }}>
-            {title}
-          </Typography>
-          <Typography variant="h5" sx={{ fontWeight: 800, color: accent, lineHeight: 1.2 }}>
-            {value}
-          </Typography>
-          {subtitle && (
-            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.75, display: "block" }}>
-              {subtitle}
-            </Typography>
-          )}
-        </Box>
-        <Box
-          sx={{
-            width: 48,
-            height: 48,
-            borderRadius: 2,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: alpha(accent, 0.12),
-            color: accent,
-          }}
-        >
-          {icon}
-        </Box>
-      </Box>
-    </Paper>
-  );
-
-  if (to) {
-    return (
-      <Box component={Link} to={to} sx={{ textDecoration: "none", color: "inherit", display: "block" }}>
-        {content}
-      </Box>
-    );
-  }
-
-  return content;
-};
-
 const Dashboard: React.FC = () => {
   const { data, isLoading, isFetching, dataUpdatedAt } = useLiveQuery({
     queryKey: ["pos-dashboard"],
@@ -173,202 +110,166 @@ const Dashboard: React.FC = () => {
   }
 
   return (
-    <Box sx={{ p: { xs: 2, sm: 3 }, maxWidth: 1400, mx: "auto" }}>
-      <Paper
-        elevation={0}
-        sx={{
-          mb: 3,
-          p: { xs: 2.5, sm: 3 },
-          borderRadius: 4,
-          background: "linear-gradient(135deg, #1e3a5f 0%, #2563eb 50%, #3b82f6 100%)",
-          color: "#fff",
-        }}
-      >
-        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2 }}>
-          <Box sx={{ flex: 1, minWidth: 200 }}>
-            <Typography variant="h4" sx={{ fontWeight: 800, mb: 0.5 }}>
-              POS Dashboard
-            </Typography>
-            <Typography variant="body2" sx={{ opacity: 0.9 }}>
-              Live overview of sales, purchases, payments, and inventory
-            </Typography>
+    <DashboardPage>
+      <DashboardHero
+        title="POS Dashboard"
+        subtitle="Live overview of sales, purchases, payments, inventory, and customer credit"
+        isLive
+        isFetching={isFetching}
+        lastUpdated={lastUpdated}
+        actions={
+          <Box component={Link} to="/pos/sales/new" sx={{ textDecoration: "none" }}>
+            <DashboardHeroButton>New sale</DashboardHeroButton>
           </Box>
-          <Chip
-            icon={
-              <FiberManualRecordIcon
-                sx={{
-                  fontSize: 10,
-                  color: isFetching ? "#fbbf24" : "#4ade80",
-                  animation: isFetching ? "pulse 1.2s infinite" : "none",
-                  "@keyframes pulse": { "0%,100%": { opacity: 1 }, "50%": { opacity: 0.4 } },
-                }}
-              />
-            }
-            label={`Live · updated ${lastUpdated}`}
-            size="small"
-            sx={{
-              bgcolor: alpha("#fff", 0.15),
-              color: "#fff",
-              fontWeight: 600,
-              "& .MuiChip-icon": { color: "inherit" },
-            }}
-          />
-          <Button
-            component={Link}
-            to="/pos/sales/new"
-            variant="contained"
-            sx={{
-              bgcolor: "#fff",
-              color: "#1e3a5f",
-              fontWeight: 700,
-              textTransform: "none",
-              "&:hover": { bgcolor: alpha("#fff", 0.9) },
-            }}
-          >
-            New sale
-          </Button>
-        </Box>
-      </Paper>
+        }
+      />
 
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: {
-            xs: "1fr",
-            sm: "repeat(2, 1fr)",
-            md: "repeat(3, 1fr)",
-            xl: "repeat(5, 1fr)",
-          },
-          gap: 2.5,
-          mb: 3,
-        }}
-      >
-        <Box>
-          <KpiCard
-            title="Today's sales"
-            value={formatRs(m?.today_sales_amount ?? 0)}
-            subtitle={`${m?.today_sales_count ?? 0} orders`}
-            icon={<ShoppingCartIcon />}
-            accent="#2563eb"
-            to="/pos/sales"
-          />
-        </Box>
-        <Box>
-          <KpiCard
-            title="Month sales"
-            value={formatRs(m?.month_sales_amount ?? 0)}
-            subtitle="This month"
-            icon={<TrendingUpIcon />}
-            accent="#0d9488"
-            to="/pos/sales"
-          />
-        </Box>
-        <Box>
-          <KpiCard
-            title="Today's purchases"
-            value={formatRs(m?.today_purchases_amount ?? 0)}
-            subtitle={`${m?.today_purchases_count ?? 0} invoices`}
-            icon={<ShoppingBagIcon />}
-            accent="#7c3aed"
-            to="/pos/purchasing"
-          />
-        </Box>
-        <Box>
-          <KpiCard
-            title="Today's payments"
-            value={formatRs(m?.today_payments_amount ?? 0)}
-            subtitle={`Expenses ${formatRs(m?.today_expenses_amount ?? 0)}`}
-            icon={<PaymentIcon />}
-            accent="#059669"
-            to="/pos/payments"
-          />
-        </Box>
-        <Box>
-          <KpiCard
-            title="Customers"
-            value={String(m?.customers_count ?? 0)}
-            subtitle={`${m?.active_items ?? 0} active items`}
-            icon={<PeopleIcon />}
-            accent="#0284c7"
-            to="/pos/customers"
-          />
-        </Box>
-      </Box>
+      <KpiGrid columns={{ xs: 1, sm: 2, md: 3, xl: 3 }}>
+        <ModernKpiCard
+          title="Today's sales"
+          value={formatRs(m?.today_sales_amount ?? 0)}
+          subtitle={`${m?.today_sales_count ?? 0} orders`}
+          icon={<ShoppingCartIcon />}
+          accent="#2563eb"
+          to="/pos/sales"
+        />
+        <ModernKpiCard
+          title="Month sales"
+          value={formatRs(m?.month_sales_amount ?? 0)}
+          subtitle="This month"
+          icon={<TrendingUpIcon />}
+          accent="#0d9488"
+          to="/pos/sales"
+        />
+        <ModernKpiCard
+          title="Today's purchases"
+          value={formatRs(m?.today_purchases_amount ?? 0)}
+          subtitle={`${m?.today_purchases_count ?? 0} invoices`}
+          icon={<ShoppingBagIcon />}
+          accent="#7c3aed"
+          to="/pos/purchasing"
+        />
+        <ModernKpiCard
+          title="Today's payments"
+          value={formatRs(m?.today_payments_amount ?? 0)}
+          subtitle={`Expenses ${formatRs(m?.today_expenses_amount ?? 0)}`}
+          icon={<PaymentIcon />}
+          accent="#059669"
+          to="/pos/payments"
+        />
+        <ModernKpiCard
+          title="Credit balance"
+          value={formatRs(m?.total_receivables ?? 0)}
+          subtitle={`${m?.debtor_count ?? 0} debtors`}
+          icon={<AccountBalanceWalletIcon />}
+          accent="#dc2626"
+          to="/pos/customers"
+        />
+        <ModernKpiCard
+          title="Customers"
+          value={String(m?.customers_count ?? 0)}
+          subtitle={`${m?.active_items ?? 0} active items`}
+          icon={<PeopleIcon />}
+          accent="#0284c7"
+          to="/pos/customers"
+        />
+      </KpiGrid>
 
       <Grid container spacing={2.5} sx={{ mb: 3 }}>
-        <Grid item xs={6} sm={4} md={2}>
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, textAlign: "center" }}>
-            <Typography variant="caption" color="text.secondary">
-              Hold orders
-            </Typography>
-            <Typography variant="h6" fontWeight={700}>
-              {m?.hold_orders_count ?? 0}
-            </Typography>
-          </Paper>
+        <Grid item xs={6} sm={4} md={3}>
+          <ModernStatTile label="Hold orders" value={m?.hold_orders_count ?? 0} accent="#6366f1" to="/pos/sales" />
         </Grid>
-        <Grid item xs={6} sm={4} md={2}>
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, textAlign: "center" }}>
-            <Typography variant="caption" color="text.secondary">
-              Low stock
-            </Typography>
-            <Typography variant="h6" fontWeight={700} color="warning.main">
-              {m?.low_stock_count ?? 0}
-            </Typography>
-          </Paper>
+        <Grid item xs={6} sm={4} md={3}>
+          <ModernStatTile
+            label="Low stock"
+            value={m?.low_stock_count ?? 0}
+            warning={(m?.low_stock_count ?? 0) > 0}
+            to="/pos/inventory"
+          />
         </Grid>
-        <Grid item xs={6} sm={4} md={2}>
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, textAlign: "center" }}>
-            <Typography variant="caption" color="text.secondary">
-              Shipments today
-            </Typography>
-            <Typography variant="h6" fontWeight={700}>
-              {m?.shipments_today ?? 0}
-            </Typography>
-          </Paper>
+        <Grid item xs={6} sm={4} md={3}>
+          <ModernStatTile
+            label="Shipments today"
+            value={m?.shipments_today ?? 0}
+            accent="#0891b2"
+            to="/pos/shipping"
+          />
         </Grid>
-        <Grid item xs={12} sm={8} md={6}>
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-            {[
+        <Grid item xs={12} md={3}>
+          <Box sx={{ display: "flex", gap: 1, height: "100%", alignItems: "stretch" }}>
+            <Box
+              sx={{
+                flex: 1,
+                p: 1.5,
+                borderRadius: 3,
+                border: "1px dashed",
+                borderColor: alpha("#f59e0b", 0.4),
+                bgcolor: alpha("#f59e0b", 0.05),
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+              }}
+            >
+              <WarningAmberIcon sx={{ color: "warning.main", fontSize: 20 }} />
+              <Typography variant="caption" color="text.secondary">
+                {(m?.low_stock_count ?? 0) > 0 ? "Review low stock items" : "Stock levels OK"}
+              </Typography>
+            </Box>
+            <Box
+              sx={{
+                flex: 1,
+                p: 1.5,
+                borderRadius: 3,
+                border: "1px dashed",
+                borderColor: alpha("#6366f1", 0.35),
+                bgcolor: alpha("#6366f1", 0.05),
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+              }}
+            >
+              <PauseCircleOutlineIcon sx={{ color: "#6366f1", fontSize: 20 }} />
+              <Typography variant="caption" color="text.secondary">
+                {(m?.hold_orders_count ?? 0) > 0 ? `${m?.hold_orders_count} on hold` : "No hold orders"}
+              </Typography>
+            </Box>
+          </Box>
+        </Grid>
+        <Grid item xs={12}>
+          <DashboardQuickLinks
+            links={[
               { label: "Sales", to: "/pos/sales" },
               { label: "Purchases", to: "/pos/purchasing" },
               { label: "Payments", to: "/pos/payments" },
               { label: "Expenses", to: "/pos/expenses" },
               { label: "Inventory", to: "/pos/inventory" },
+              { label: "Customers", to: "/pos/customers" },
               { label: "Shipping", to: "/pos/shipping" },
-            ].map((link) => (
-              <Button
-                key={link.to}
-                component={Link}
-                to={link.to}
-                size="small"
-                variant="outlined"
-                sx={{ textTransform: "none", borderRadius: 2 }}
-              >
-                {link.label}
-              </Button>
-            ))}
-          </Box>
+            ]}
+          />
         </Grid>
       </Grid>
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} lg={7}>
-          <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, border: "1px solid #e5e7eb" }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
-              Sales — last 7 days
-            </Typography>
+          <DashboardSection title="Sales — last 7 days">
             <ResponsiveContainer width="100%" height={280}>
               <AreaChart data={chartData}>
                 <defs>
                   <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#2563eb" stopOpacity={0.35} />
+                    <stop offset="0%" stopColor="#2563eb" stopOpacity={0.4} />
                     <stop offset="100%" stopColor="#2563eb" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => `${v}`} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#64748b" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 12, fill: "#64748b" }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}`} />
                 <Tooltip
+                  contentStyle={{
+                    borderRadius: 12,
+                    border: "1px solid #e2e8f0",
+                    boxShadow: "0 8px 24px rgba(15,23,42,0.08)",
+                  }}
                   formatter={(value: number) => [formatRs(value), "Sales"]}
                   labelFormatter={(_, payload) =>
                     payload?.[0]?.payload?.date
@@ -380,32 +281,33 @@ const Dashboard: React.FC = () => {
                   type="monotone"
                   dataKey="sales_amount"
                   stroke="#2563eb"
-                  strokeWidth={2}
+                  strokeWidth={2.5}
                   fill="url(#salesGrad)"
                 />
               </AreaChart>
             </ResponsiveContainer>
-            <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
+            <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: "block" }}>
               Auto-refreshes every {LIVE_REFETCH_MS / 1000}s
             </Typography>
-          </Paper>
+          </DashboardSection>
         </Grid>
 
         <Grid item xs={12} lg={5}>
-          <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, border: "1px solid #e5e7eb", height: "100%" }}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
-              <ReceiptLongIcon color="primary" />
-              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                Recent transactions
-              </Typography>
-            </Box>
+          <DashboardSection title="Recent transactions" icon={<ReceiptLongIcon color="primary" />}>
             <TableContainer sx={{ maxHeight: 320 }}>
               <Table size="small" stickyHeader>
                 <TableHead>
                   <TableRow>
-                    <TableCell sx={{ fontWeight: 600, bgcolor: "#fafafa" }}>Type</TableCell>
-                    <TableCell sx={{ fontWeight: 600, bgcolor: "#fafafa" }}>Ref</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 600, bgcolor: "#fafafa" }}>
+                    <TableCell sx={{ fontWeight: 700, bgcolor: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                      Type
+                    </TableCell>
+                    <TableCell sx={{ fontWeight: 700, bgcolor: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                      Ref
+                    </TableCell>
+                    <TableCell
+                      align="right"
+                      sx={{ fontWeight: 700, bgcolor: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}
+                    >
                       Amount
                     </TableCell>
                   </TableRow>
@@ -413,7 +315,7 @@ const Dashboard: React.FC = () => {
                 <TableBody>
                   {recent.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={3} align="center" sx={{ py: 4 }}>
+                      <TableCell colSpan={3} align="center" sx={{ py: 5, color: "text.secondary" }}>
                         No transactions yet
                       </TableCell>
                     </TableRow>
@@ -422,51 +324,56 @@ const Dashboard: React.FC = () => {
                       const txType = getTxType(tx);
                       const color = TYPE_COLORS[txType] ?? DEFAULT_TX_COLOR;
                       return (
-                      <TableRow key={`${txType}-${tx.id}-${idx}`} hover>
-                        <TableCell>
-                          <Chip
-                            label={TYPE_LABELS[txType] ?? txType}
-                            size="small"
-                            sx={{
-                              bgcolor: alpha(color, 0.12),
-                              color,
-                              fontWeight: 600,
-                              fontSize: "0.7rem",
-                            }}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="body2" noWrap sx={{ maxWidth: 140 }}>
-                            {tx.reference || "—"}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary" noWrap>
-                            {tx.party || tx.date}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="right">
-                          <Typography variant="body2" fontWeight={600}>
-                            {formatRs(tx.amount)}
-                          </Typography>
-                        </TableCell>
-                      </TableRow>
+                        <TableRow
+                          key={`${txType}-${tx.id}-${idx}`}
+                          hover
+                          sx={{ "&:last-child td": { borderBottom: 0 } }}
+                        >
+                          <TableCell>
+                            <Chip
+                              label={TYPE_LABELS[txType] ?? txType}
+                              size="small"
+                              sx={{
+                                bgcolor: alpha(color, 0.1),
+                                color,
+                                fontWeight: 700,
+                                fontSize: "0.68rem",
+                                height: 24,
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Typography variant="body2" noWrap sx={{ maxWidth: 140, fontWeight: 600 }}>
+                              {tx.reference || "—"}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" noWrap>
+                              {tx.party || tx.date}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="body2" fontWeight={700}>
+                              {formatRs(tx.amount)}
+                            </Typography>
+                          </TableCell>
+                        </TableRow>
                       );
                     })
                   )}
                 </TableBody>
               </Table>
             </TableContainer>
-          </Paper>
+          </DashboardSection>
         </Grid>
       </Grid>
 
-      <Box sx={{ mt: 2, display: "flex", alignItems: "center", gap: 1, opacity: 0.7 }}>
+      <Box sx={{ mt: 3, display: "flex", alignItems: "center", gap: 1, opacity: 0.65 }}>
         <InventoryIcon fontSize="small" />
         <LocalShippingIcon fontSize="small" />
         <Typography variant="caption">
           Data from your company&apos;s live POS records · no manual refresh needed
         </Typography>
       </Box>
-    </Box>
+    </DashboardPage>
   );
 };
 
