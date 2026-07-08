@@ -28,6 +28,7 @@ import { invalidatePosQueries } from "../../../utils/invalidatePosQueries";
 import type { SaleLineDraft } from "./SaleLineItemsSection";
 import { linesFromSale, linesToPayload } from "./SaleLineItemsSection";
 import { emptySaleForm, SALES_BASE } from "./saleFormUtils";
+import { DEFAULT_TRANSACTION_TYPE, TRANSACTION_TYPE_RETURN } from "./saleConstants";
 import {
   canIncreaseCartQty,
   canSetCartQty,
@@ -245,6 +246,7 @@ const PosSaleFormPage: React.FC = () => {
   const orderSettings = posContext?.order_settings;
   const allowNegativeInventory = orderSettings?.allow_sales_negative_inventory === true;
   const allowPriceSwitch = orderSettings?.allow_switching_wholesale_retail_prices !== false;
+  const allowEditSellingPrice = orderSettings?.allow_edit_selling_price !== false;
   const showBothPricesOnCards =
     orderSettings?.allow_view_wholesale_retail_prices_by_clicking !== false;
   const allowDeliveryCharge = orderSettings?.allow_service_charge !== false;
@@ -804,6 +806,20 @@ const PosSaleFormPage: React.FC = () => {
     setLineQty(key, nextQty);
   };
 
+  const setLineUnitPrice = (key: string, rawPrice: number) => {
+    const unitPrice = Math.max(0, Math.round(rawPrice * 100) / 100);
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.key !== key) return l;
+        return {
+          ...l,
+          unit_price: unitPrice,
+          line_total: Math.round(l.qty * unitPrice * 100) / 100,
+        };
+      })
+    );
+  };
+
   const removeFromCart = (displayItem: Item) => {
     const saleItem = resolveCartItemForSale(
       displayItem,
@@ -970,6 +986,10 @@ const PosSaleFormPage: React.FC = () => {
     return {
       ...form,
       order_status: orderStatus,
+      transaction_type:
+        activeHoldSaleId && form.transaction_type === TRANSACTION_TYPE_RETURN
+          ? TRANSACTION_TYPE_RETURN
+          : DEFAULT_TRANSACTION_TYPE,
       sales_type: salesPriceMode,
       pricing_mode: pricingModeFromSalesType(salesPriceMode),
       location: stockLocation,
@@ -1027,6 +1047,10 @@ const PosSaleFormPage: React.FC = () => {
     }
     if (paymentMethod !== "Credit" && amountReceived < netAmount) {
       enqueueSnackbar("Amount received is less than net amount", { variant: "warning" });
+      return;
+    }
+    if (paymentMethod === "Credit" && !form.customer_id) {
+      enqueueSnackbar("Select a customer for credit sales", { variant: "warning" });
       return;
     }
     if (offerNeedsPromo && !String(form.offer_promo_code ?? "").trim()) {
@@ -1116,6 +1140,7 @@ const PosSaleFormPage: React.FC = () => {
     applicableOffers,
     allowPriceSwitch,
     allowWholesalePrice,
+    allowEditSellingPrice,
     salesPriceMode,
     showBothPricesOnCards,
     showOffers,
@@ -1144,6 +1169,7 @@ const PosSaleFormPage: React.FC = () => {
     cartQtyForItem: (itemId: number) => cartQtyForItem(lines, itemId),
     handleCatalogSearchSubmit,
     setLineQty,
+    setLineUnitPrice,
     updateLineQty,
     handlePaymentSelect,
     handleComplete,

@@ -20,6 +20,7 @@ class Sale extends Model
         'sales_id',
         'customer_id',
         'customer_name',
+        'returned_from_sale_id',
         'sub_total',
         'discount',
         'vat_amount',

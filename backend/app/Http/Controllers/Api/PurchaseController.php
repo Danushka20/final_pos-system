@@ -3,13 +3,17 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\CompanySettingService;
 use App\Services\PurchaseService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class PurchaseController extends Controller
 {
-    public function __construct(private PurchaseService $purchaseService)
-    {
+    public function __construct(
+        private PurchaseService $purchaseService,
+        private CompanySettingService $companySettingService,
+    ) {
     }
 
     public function index(Request $request)
@@ -31,6 +35,7 @@ class PurchaseController extends Controller
             return response()->json([
                 'success' => true,
                 'data' => $result['purchases'],
+                'returned_purchase_ids' => $result['returned_purchase_ids'] ?? [],
                 'summary' => $result['summary'],
                 'filters' => $result['filters'],
                 'payment_methods' => $result['payment_methods'] ?? [],
@@ -134,29 +139,56 @@ class PurchaseController extends Controller
 
     private function validatePurchase(Request $request, bool $requireInvoice = true): array
     {
+        $company = $this->companySettingService->getCompanyForUser($request->user());
+        $companyId = (int) $company->id;
+
         return $request->validate([
             'purchase_type' => 'nullable|string|max:20',
             'location' => 'nullable|string|max:100',
             'purchase_date' => 'nullable|date',
             'invoice_id' => ($requireInvoice ? 'required' : 'nullable').'|string|max:50',
-            'supplier_id' => 'nullable|integer|exists:suppliers,id',
+            'supplier_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('suppliers', 'id')->where(fn ($query) => $query->where('company_id', $companyId)),
+            ],
             'supplier_name' => 'nullable|string|max:255',
+            'returned_from_purchase_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('purchases', 'id')->where(fn ($query) => $query->where('company_id', $companyId)),
+            ],
             'sub_total' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
             'amount' => 'nullable|numeric|min:0',
             'net_terms' => 'nullable|string|max:50',
             'payment_method' => 'nullable|string|max:50',
-            'bank_id' => 'nullable|integer|exists:banks,id',
+            'bank_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('banks', 'id')->where(fn ($query) => $query->where('company_id', $companyId)),
+            ],
             'cheque_number' => 'nullable|string|max:50',
             'notes' => 'nullable|string',
             'items' => 'nullable|array',
-            'items.*.item_id' => 'nullable|integer|exists:items,id',
+            'items.*.item_id' => [
+                'nullable',
+                'integer',
+                'min:1',
+                Rule::exists('items', 'id')->where(fn ($query) => $query->where('company_id', $companyId)),
+            ],
             'items.*.item_number' => 'nullable|string|max:100',
             'items.*.description' => 'required_with:items|string|max:500',
             'items.*.qty' => 'nullable|numeric|min:0.01',
             'items.*.unit_price' => 'nullable|numeric|min:0',
             'items.*.line_total' => 'nullable|numeric|min:0',
             'items.*.expiry_date' => 'nullable|date',
+        ], [
+            'items.*.item_id.exists' => 'One or more products are no longer in inventory. Remove them and re-add from the catalog.',
+            'items.*.item_id.min' => 'Each line must use a valid product from the catalog.',
+            'supplier_id.exists' => 'The selected supplier is invalid.',
+            'bank_id.exists' => 'The selected bank is invalid.',
+            'returned_from_purchase_id.exists' => 'The original purchase invoice could not be found.',
         ]);
     }
 }

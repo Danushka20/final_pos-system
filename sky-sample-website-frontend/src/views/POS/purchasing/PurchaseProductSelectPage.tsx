@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
+  Alert,
   Badge,
   Box,
   Button,
@@ -18,9 +19,23 @@ import PosSubCategoryTabs from "../sales/PosSubCategoryTabs";
 import PurchaseProductCard from "./PurchaseProductCard";
 import { usePurchaseSession } from "./purchaseContext";
 import { formatPurchaseRs, PURCHASES_BASE } from "./purchaseFormUtils";
+import { PURCHASE_TYPE_RETURN } from "./purchaseConstants";
 
 const PurchaseProductSelectPage: React.FC = () => {
   const s = usePurchaseSession();
+  const isReturn = s.form.purchase_type === PURCHASE_TYPE_RETURN;
+
+  const returnLineTotals = useMemo(() => {
+    if (!isReturn) return null;
+    return s.lines.reduce(
+      (acc, line) => ({
+        purchased: acc.purchased + Number(line.purchased_qty ?? line.qty ?? 0),
+        returned: acc.returned + Number(line.returned_qty ?? 0),
+        remaining: acc.remaining + Number(line.max_return_qty ?? line.qty ?? 0),
+      }),
+      { purchased: 0, returned: 0, remaining: 0 }
+    );
+  }, [isReturn, s.lines]);
 
   return (
     <Box sx={{ width: "100%", minHeight: "100vh", bgcolor: "#eef2f6", pb: 10 }}>
@@ -62,6 +77,14 @@ const PurchaseProductSelectPage: React.FC = () => {
           </Typography>
         )}
       </Box>
+
+      {isReturn && returnLineTotals ? (
+        <Alert severity="warning" sx={{ mx: { xs: 0.75, sm: 1 }, mb: 1 }}>
+          Purchased: <strong>{returnLineTotals.purchased}</strong>
+          {" · "}Already returned: <strong>{returnLineTotals.returned}</strong>
+          {" · "}Remaining to return: <strong>{returnLineTotals.remaining}</strong>
+        </Alert>
+      ) : null}
 
       <Paper
         sx={{

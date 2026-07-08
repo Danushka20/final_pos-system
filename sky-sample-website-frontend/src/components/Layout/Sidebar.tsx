@@ -21,6 +21,7 @@ import { PermissionKeysObject } from "../../views/Administration/SectionList";
 import DeleteConfirmationModal from "../DeleteConfirmationModal";
 import ProfileImage from "../ProfileImageComponent";
 import { APP_INFO } from "../../config/appInfo";
+import { prefetchPosRouteForPath } from "../../routing/posRouteChunks";
 import "./Sidebar.css";
 
 const skySmartLogo = `${import.meta.env.BASE_URL}company-logo1.jpg`;
@@ -33,14 +34,13 @@ interface SidebarProps {
   isMobile?: boolean;
 }
 
-export default function Sidebar({
+export default React.memo(function Sidebar({
   collapsed,
   onToggleCollapse,
   onCloseMobile,
   showCollapseControl = true,
   isMobile = false,
 }: SidebarProps) {
-  const { pathname } = useLocation();
   const { user } = useCurrentUser();
   const performLogout = useLogout();
   const { enqueueSnackbar } = useSnackbar();
@@ -62,52 +62,14 @@ export default function Sidebar({
         isMobile={isMobile}
       />
 
-      <nav className="sidebar-nav" aria-label="Main navigation">
-        {sidebarItems.map((item) => {
-          if (item?.posKey && !isAdmin && !canPos(item.posKey as Parameters<typeof canPos>[0])) {
-            return null;
-          }
-          if (item?.accessKey && !userPermissionObject[`${item.accessKey}`]) {
-            return null;
-          }
-
-          if (item?.headline) {
-            return (
-              <p key={item.headline} className="sidebar-section-label">
-                {item.headline}
-              </p>
-            );
-          }
-
-          if (item.nestedItems) {
-            return (
-              <NestedItem
-                key={`${item.href}-${item.title}`}
-                item={item}
-                collapsed={collapsed}
-                onCloseMobile={onCloseMobile}
-                userPermissionObject={userPermissionObject}
-                canPos={canPos}
-                isAdmin={isAdmin}
-                pathname={pathname}
-              />
-            );
-          }
-
-          return (
-            <SidebarNavLink
-              key={item.accessKey ?? item.href}
-              to={item.href!}
-              icon={item.icon}
-              title={item.title!}
-              disabled={item.disabled}
-              collapsed={collapsed && !isMobile}
-              onCloseMobile={onCloseMobile}
-              pathname={pathname}
-            />
-          );
-        })}
-      </nav>
+      <SidebarNavigation
+        collapsed={collapsed}
+        isMobile={isMobile}
+        onCloseMobile={onCloseMobile}
+        userPermissionObject={userPermissionObject}
+        canPos={canPos}
+        isAdmin={isAdmin}
+      />
 
       <div className="sidebar-footer">
         {!collapsed && (
@@ -162,7 +124,74 @@ export default function Sidebar({
       )}
     </div>
   );
-}
+});
+
+const SidebarNavigation = React.memo(function SidebarNavigation({
+  collapsed,
+  isMobile,
+  onCloseMobile,
+  userPermissionObject,
+  canPos,
+  isAdmin,
+}: {
+  collapsed: boolean;
+  isMobile: boolean;
+  onCloseMobile?: () => void;
+  userPermissionObject: PermissionKeysObject;
+  canPos: (key: Parameters<ReturnType<typeof usePosAccess>["can"]>[0]) => boolean;
+  isAdmin: boolean;
+}) {
+  const { pathname } = useLocation();
+
+  return (
+    <nav className="sidebar-nav" aria-label="Main navigation">
+      {sidebarItems.map((item) => {
+        if (item?.posKey && !isAdmin && !canPos(item.posKey as Parameters<typeof canPos>[0])) {
+          return null;
+        }
+        if (item?.accessKey && !userPermissionObject[`${item.accessKey}`]) {
+          return null;
+        }
+
+        if (item?.headline) {
+          return (
+            <p key={item.headline} className="sidebar-section-label">
+              {item.headline}
+            </p>
+          );
+        }
+
+        if (item.nestedItems) {
+          return (
+            <NestedItem
+              key={`${item.href}-${item.title}`}
+              item={item}
+              collapsed={collapsed}
+              onCloseMobile={onCloseMobile}
+              userPermissionObject={userPermissionObject}
+              canPos={canPos}
+              isAdmin={isAdmin}
+              pathname={pathname}
+            />
+          );
+        }
+
+        return (
+          <SidebarNavLink
+            key={item.accessKey ?? item.href}
+            to={item.href!}
+            icon={item.icon}
+            title={item.title!}
+            disabled={item.disabled}
+            collapsed={collapsed && !isMobile}
+            onCloseMobile={onCloseMobile}
+            pathname={pathname}
+          />
+        );
+      })}
+    </nav>
+  );
+});
 
 function SidebarBrand({
   collapsed,
@@ -242,6 +271,8 @@ const SidebarNavLink = React.memo(function SidebarNavLink({
     <Link
       to={to}
       className={`sidebar-nav-item${isActive ? " active" : ""}${disabled ? " disabled" : ""}`}
+      onMouseEnter={() => prefetchPosRouteForPath(to)}
+      onFocus={() => prefetchPosRouteForPath(to)}
       onClick={() => {
         // If we're in temporary drawer mode, parent passes onCloseMobile.
         // Close immediately after navigation so the UI never feels stuck.

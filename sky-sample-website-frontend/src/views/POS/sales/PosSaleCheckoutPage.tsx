@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import {
   Box,
   Button,
@@ -18,9 +18,12 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DeleteIcon from "@mui/icons-material/Delete";
+import PaymentsIcon from "@mui/icons-material/Payments";
 import PrintIcon from "@mui/icons-material/Print";
 import RemoveIcon from "@mui/icons-material/Remove";
 import { Link } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 import PosCustomerSelectArea from "./PosCustomerSelectArea";
 import PosHoldOrdersPanel from "./PosHoldOrdersPanel";
 import SaleOfferSection from "./SaleOfferSection";
@@ -36,9 +39,20 @@ import {
 } from "./saleOfferLineDisplay";
 import { POS_PAYMENT_OPTIONS } from "./posSaleConstants";
 import PosSalesTypeToggle from "./PosSalesTypeToggle";
+import CustomerReceivePaymentDialog from "../customers/CustomerReceivePaymentDialog";
+import { invalidatePosQueries } from "../../../utils/invalidatePosQueries";
+import { formatDashboardRs } from "../shared/dashboardShared";
 
 const PosSaleCheckoutPage: React.FC = () => {
   const s = usePosSale();
+  const queryClient = useQueryClient();
+  const { enqueueSnackbar } = useSnackbar();
+  const [receivePaymentOpen, setReceivePaymentOpen] = useState(false);
+
+  const selectedCustomer = useMemo(
+    () => s.customers.find((c) => c.id === s.form.customer_id) ?? null,
+    [s.customers, s.form.customer_id]
+  );
   const productOfferActive =
     Boolean(s.form.offer_id) && s.selectedOffer?.discount_type === "product";
   const matchingProductOffers = s.offerEngine.matchingProductOffers;
@@ -338,7 +352,43 @@ const PosSaleCheckoutPage: React.FC = () => {
                             </Box>
                           </TableCell>
                           <TableCell align="right">
-                            {showOfferPrice && displayUnitPrice < line.unit_price ? (
+                            {s.allowEditSellingPrice && !showOfferPrice ? (
+                              <TextField
+                                size="small"
+                                type="number"
+                                value={line.unit_price}
+                                onChange={(e) => {
+                                  const parsed = parseFloat(e.target.value);
+                                  if (!Number.isNaN(parsed)) {
+                                    s.setLineUnitPrice(line.key, parsed);
+                                  }
+                                }}
+                                inputProps={{ min: 0, step: "0.01" }}
+                                sx={{ width: 100, "& input": { textAlign: "right", py: 0.5 } }}
+                              />
+                            ) : s.allowEditSellingPrice && showOfferPrice ? (
+                              <Box>
+                                <TextField
+                                  size="small"
+                                  type="number"
+                                  value={line.unit_price}
+                                  onChange={(e) => {
+                                    const parsed = parseFloat(e.target.value);
+                                    if (!Number.isNaN(parsed)) {
+                                      s.setLineUnitPrice(line.key, parsed);
+                                    }
+                                  }}
+                                  inputProps={{ min: 0, step: "0.01" }}
+                                  sx={{ width: 100, "& input": { textAlign: "right", py: 0.5 } }}
+                                />
+                                <Typography
+                                  variant="caption"
+                                  sx={{ color: "#15803d", fontWeight: 700, display: "block", mt: 0.25 }}
+                                >
+                                  Offer: {formatPricePerUom(displayUnitPrice, uom)}
+                                </Typography>
+                              </Box>
+                            ) : showOfferPrice && displayUnitPrice < line.unit_price ? (
                               <>
                                 <Typography
                                   variant="caption"
@@ -452,6 +502,44 @@ const PosSaleCheckoutPage: React.FC = () => {
                 s.savePosSelectedCustomer(customer);
               }}
             />
+
+            {selectedCustomer && selectedCustomer.net_balance > 0 ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 1,
+                  p: 1.25,
+                  bgcolor: "#fff7ed",
+                  borderRadius: 1,
+                  border: "1px solid #fed7aa",
+                }}
+              >
+                <Box>
+                  <Typography variant="body2" color="text.secondary">
+                    Credit balance
+                  </Typography>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700, color: "#c2410c" }}>
+                    {formatDashboardRs(selectedCustomer.net_balance)}
+                  </Typography>
+                </Box>
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<PaymentsIcon />}
+                  onClick={() => setReceivePaymentOpen(true)}
+                  sx={{
+                    textTransform: "none",
+                    bgcolor: "var(--pallet-blue)",
+                    "&:hover": { bgcolor: "var(--pallet-main-blue)" },
+                  }}
+                >
+                  Receive Payment
+                </Button>
+              </Box>
+            ) : null}
 
             {s.showOffers ? (
               <SaleOfferSection
@@ -655,6 +743,19 @@ const PosSaleCheckoutPage: React.FC = () => {
           </Paper>
         </Grid>
       </Grid>
+
+      <CustomerReceivePaymentDialog
+        open={receivePaymentOpen}
+        customer={selectedCustomer}
+        onClose={() => setReceivePaymentOpen(false)}
+        onSuccess={(result) => {
+          invalidatePosQueries(queryClient);
+          enqueueSnackbar(
+            `Payment recorded — new balance ${formatDashboardRs(result.new_balance)}`,
+            { variant: "success" }
+          );
+        }}
+      />
     </Box>
   );
 };

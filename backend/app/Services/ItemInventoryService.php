@@ -58,21 +58,26 @@ class ItemInventoryService
 
         $purchases = PurchaseItem::where('item_id', $item->id)
             ->whereHas('purchase', fn ($q) => $q->where('company_id', $companyId))
-            ->with('purchase:id,invoice_id,purchase_date,location')
+            ->with('purchase:id,invoice_id,purchase_date,location,purchase_type')
             ->orderByDesc('created_at')
             ->limit($limit)
             ->get()
-            ->map(fn (PurchaseItem $line) => [
-                'source' => 'purchase',
-                'movement_type' => 'purchase',
-                'reference_label' => $line->purchase?->invoice_id ?? '—',
-                'reference_id' => $line->purchase?->id,
-                'location' => $line->purchase?->location,
-                'qty_change' => (float) $line->qty,
-                'unit_cost' => (float) $line->unit_price,
-                'notes' => $line->description,
-                'created_at' => $line->created_at?->format('Y-m-d H:i:s'),
-            ]);
+            ->map(function (PurchaseItem $line) {
+                $purchase = $line->purchase;
+                $isReturn = $purchase && PurchaseService::isPurchaseReturn($purchase->purchase_type);
+
+                return [
+                    'source' => 'purchase',
+                    'movement_type' => $isReturn ? 'purchase_return' : 'purchase',
+                    'reference_label' => $purchase?->invoice_id ?? '—',
+                    'reference_id' => $purchase?->id,
+                    'location' => $purchase?->location,
+                    'qty_change' => $isReturn ? -(float) $line->qty : (float) $line->qty,
+                    'unit_cost' => (float) $line->unit_price,
+                    'notes' => $line->description,
+                    'created_at' => $line->created_at?->format('Y-m-d H:i:s'),
+                ];
+            });
 
         $rows = collect()
             ->merge($movements)

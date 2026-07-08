@@ -65,8 +65,23 @@ export function formatAfterStock(
   return formatStockQty(purchaseStockAfter(available, buyingQty), uom);
 }
 
-export function purchasePaymentEffectLabel(method?: string | null): string {
+export function purchasePaymentEffectLabel(method?: string | null, isReturn = false): string {
   const m = (method ?? "Cash").toLowerCase();
+  if (isReturn) {
+    if (m === "credit") {
+      return "Supplier payable reduced and stock decreases when saved.";
+    }
+    if (m === "cheque") {
+      return "Cheque refund recorded — bank balance increases when saved.";
+    }
+    if (m === "bank_transfer" || m === "bank transfer" || m === "online") {
+      return "Bank refund recorded — bank balance increases when saved.";
+    }
+    if (m === "card") {
+      return "Card refund recorded — money back when saved.";
+    }
+    return "Cash refund recorded — cash balance increases when saved.";
+  }
   if (m === "credit") {
     return "Amount recorded as supplier payable (credit). Stock still increases now.";
   }

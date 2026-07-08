@@ -28,6 +28,8 @@ import { formatSaleRs } from "./saleFormUtils";
 
 export type SaleLineDraft = SaleLineItem & {
   key: string;
+  /** Max qty allowed on this return line (remaining from original sale). */
+  max_return_qty?: number;
   /** Client-only: on-hand stock qty at sale branch (batch or main item) for whole-price display. */
   batch_stock_qty?: number;
   /** Client-only: batch expiry for POS cart display. */
@@ -62,12 +64,14 @@ interface SaleLineItemsSectionProps {
   lines: SaleLineDraft[];
   onChange: (lines: SaleLineDraft[]) => void;
   locationFilter?: string;
+  returnMode?: boolean;
 }
 
 const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
   lines,
   onChange,
   locationFilter,
+  returnMode = false,
 }) => {
   const [catalogSearch, setCatalogSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -151,7 +155,10 @@ const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
       lines.map((l) => {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
-        const qty = Math.max(0.01, Number(next.qty) || 0);
+        let qty = Math.max(0.01, Number(next.qty) || 0);
+        if (returnMode && next.max_return_qty != null && qty > next.max_return_qty + 0.0001) {
+          qty = next.max_return_qty;
+        }
         const unitPrice = Math.max(0, Number(next.unit_price) || 0);
         return { ...next, qty, unit_price: unitPrice, line_total: roundLine(qty * unitPrice) };
       })
@@ -167,6 +174,8 @@ const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
 
   return (
     <SaleSection title="Products">
+      {!returnMode ? (
+        <>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Pick products from the list below — use checkboxes and &quot;Add selected&quot; for many
         items, or click Add on each row. All added products appear in your sale list.
@@ -304,9 +313,15 @@ const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
           </TableBody>
         </Table>
       </TableContainer>
+        </>
+      ) : (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Adjust return quantities below. You cannot exceed the remaining qty on the original invoice.
+        </Typography>
+      )}
 
       <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
-        Sale lines ({lines.length} product{lines.length === 1 ? "" : "s"})
+        {returnMode ? "Return lines" : "Sale lines"} ({lines.length} product{lines.length === 1 ? "" : "s"})
       </Typography>
       <TableContainer component={Paper} elevation={0} sx={{ border: "1px solid #e5e7eb", mb: 2 }}>
         <Table size="small">
@@ -315,8 +330,21 @@ const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
               <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Item Number</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Item Description</TableCell>
+              {returnMode ? (
+                <>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    Sold
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    Returned
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#fff8e1" }}>
+                    Left
+                  </TableCell>
+                </>
+              ) : null}
               <TableCell align="right" sx={{ fontWeight: 700 }}>
-                Qty
+                {returnMode ? "Return qty" : "Qty"}
               </TableCell>
               <TableCell align="right" sx={{ fontWeight: 700 }}>
                 Unit Price (Rs)
@@ -332,7 +360,7 @@ const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
           <TableBody>
             {lines.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} align="center" sx={{ py: 3, color: "text.secondary" }}>
+                <TableCell colSpan={returnMode ? 10 : 7} align="center" sx={{ py: 3, color: "text.secondary" }}>
                   No products in sale yet. Select from the product list above.
                 </TableCell>
               </TableRow>
@@ -342,13 +370,28 @@ const SaleLineItemsSection: React.FC<SaleLineItemsSectionProps> = ({
                   <TableCell>{index + 1}</TableCell>
                   <TableCell>{line.item_number ?? "—"}</TableCell>
                   <TableCell>{line.description}</TableCell>
+                  {returnMode ? (
+                    <>
+                      <TableCell align="right">{line.sold_qty ?? "—"}</TableCell>
+                      <TableCell align="right" color="text.secondary">
+                        {line.returned_qty ?? 0}
+                      </TableCell>
+                      <TableCell align="right" sx={{ bgcolor: "#fff8e1", fontWeight: 700 }}>
+                        {line.max_return_qty ?? line.qty}
+                      </TableCell>
+                    </>
+                  ) : null}
                   <TableCell align="right" sx={{ width: 100 }}>
                     <TextField
                       size="small"
                       type="number"
                       value={line.qty}
                       onChange={(e) => updateLine(line.key, { qty: parseFloat(e.target.value) || 0 })}
-                      inputProps={{ min: 0.01, step: "0.01" }}
+                      inputProps={{
+                        min: 0.01,
+                        step: "0.01",
+                        ...(returnMode && line.max_return_qty != null ? { max: line.max_return_qty } : {}),
+                      }}
                       sx={{ width: 90 }}
                     />
                   </TableCell>
@@ -391,6 +434,7 @@ export function linesToPayload(lines: SaleLineDraft[]): SaleLineItem[] {
   return lines.map(
     ({
       key: _key,
+      max_return_qty: _max,
       batch_stock_qty: _batchStock,
       batch_expiry_date: _batchExpiry,
       batch_selling_price: _batchSelling,
@@ -400,8 +444,15 @@ export function linesToPayload(lines: SaleLineDraft[]): SaleLineItem[] {
 }
 
 export function linesFromSale(items: SaleLineItem[] | undefined): SaleLineDraft[] {
-  return (items ?? []).map((line) => ({
-    ...line,
-    key: line.id ? `line-${line.id}` : newLineKey(),
-  }));
+  return (items ?? []).map((line) => {
+    const remaining =
+      line.qty != null && Number.isFinite(Number(line.qty)) ? Number(line.qty) : 0;
+
+    return {
+      ...line,
+      qty: remaining,
+      max_return_qty: remaining,
+      key: line.id ? `line-${line.id}` : newLineKey(),
+    };
+  });
 }

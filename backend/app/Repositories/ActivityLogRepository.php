@@ -51,6 +51,54 @@ class ActivityLogRepository implements ActivityLogRepositoryInterface
             ->get();
     }
 
+    public function getAllForUserIds(array $userIds, int $perPage = 15)
+    {
+        return ActivityLog::whereIn('user_id', $userIds)
+            ->latest()
+            ->paginate($perPage);
+    }
+
+    public function getRecentForUserIds(array $userIds, int $limit = 50)
+    {
+        return ActivityLog::whereIn('user_id', $userIds)
+            ->latest()
+            ->take($limit)
+            ->get();
+    }
+
+    public function getByIdForUserIds(int $id, array $userIds)
+    {
+        return ActivityLog::whereIn('user_id', $userIds)->where('id', $id)->firstOrFail();
+    }
+
+    public function getForUserScoped(int $userId, array $allowedUserIds, int $limit = 50)
+    {
+        if (!in_array($userId, $allowedUserIds, true)) {
+            return collect();
+        }
+
+        return $this->getForUser($userId, $limit);
+    }
+
+    public function getForModelScoped(string $modelType, int $modelId, array $userIds, int $limit = 50)
+    {
+        return ActivityLog::where('model_type', $modelType)
+            ->where('model_id', $modelId)
+            ->whereIn('user_id', $userIds)
+            ->latest()
+            ->take($limit)
+            ->get();
+    }
+
+    public function getByActionForUserIds(string $action, array $userIds, int $limit = 50)
+    {
+        return ActivityLog::where('action', $action)
+            ->whereIn('user_id', $userIds)
+            ->latest()
+            ->take($limit)
+            ->get();
+    }
+
     /**
      * Get activity logs for a specific model.
      */

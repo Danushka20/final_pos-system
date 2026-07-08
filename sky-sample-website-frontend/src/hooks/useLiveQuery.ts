@@ -19,7 +19,7 @@ export function useLiveQuery<
   options: UseQueryOptions<TQueryFnData, TError, TData, TQueryKey>
 ): UseQueryResult<TData, TError> {
   return useQuery({
-    staleTime: 0,
+    staleTime: LIVE_REFETCH_MS,
     refetchOnWindowFocus: true,
     refetchInterval: LIVE_REFETCH_MS,
     refetchIntervalInBackground: false,

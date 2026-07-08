@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Alert,
   Box,
   Button,
   CircularProgress,
@@ -10,7 +9,6 @@ import {
   InputLabel,
   Menu,
   MenuItem,
-  Paper,
   Select,
   Table,
   TableBody,
@@ -25,7 +23,10 @@ import AddIcon from "@mui/icons-material/Add";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import PointOfSaleIcon from "@mui/icons-material/PointOfSale";
-import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
+import PaymentsIcon from "@mui/icons-material/Payments";
+import PeopleIcon from "@mui/icons-material/People";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import { useNavigate } from "react-router";
 import { buildPosSaleUrl, savePosSelectedCustomer } from "../sales/posCustomerSelection";
@@ -41,9 +42,21 @@ import {
   type CustomerSort,
 } from "../../../api/customersApi";
 import { getFriendlyErrorMessage } from "../../../utils/getFriendlyErrorMessage";
-import { formatDashboardRs, headerBtnSx, summaryCardSx } from "../shared/dashboardShared";
+import { formatDashboardRs } from "../shared/dashboardShared";
 import PosConfirmDeleteDialog from "../shared/PosConfirmDeleteDialog";
 import { useConfirmDelete } from "../shared/useConfirmDelete";
+import CustomerReceivePaymentDialog from "./CustomerReceivePaymentDialog";
+import {
+  BalanceChip,
+  DashboardFilterPanel,
+  DashboardHero,
+  DashboardHeroButton,
+  DashboardPage,
+  ModernSummaryCard,
+  ModernTableContainer,
+  SummaryCardsRow,
+  modernHeaderBtnSx,
+} from "../shared/ModernDashboardComponents";
 
 const CUSTOMERS_BASE = "/pos/customers";
 
@@ -60,6 +73,7 @@ const CustomerDashboard: React.FC = () => {
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [rowMenuAnchor, setRowMenuAnchor] = useState<null | HTMLElement>(null);
   const [menuCustomer, setMenuCustomer] = useState<Customer | null>(null);
+  const [paymentCustomer, setPaymentCustomer] = useState<Customer | null>(null);
 
   const { data, isLoading, isError, error, isFetching } = useLiveQuery({
     queryKey: ["customers", location, orderBy, sortBy],
@@ -67,7 +81,7 @@ const CustomerDashboard: React.FC = () => {
   });
 
   const customers = data?.customers ?? [];
-  const summary = data?.summary ?? { total_customers: 0, total_receivables: 0 };
+  const summary = data?.summary ?? { total_customers: 0, debtor_count: 0, total_receivables: 0 };
   const locations = data?.locations ?? ["Main Location"];
 
   const paginated = useMemo(() => {
@@ -98,54 +112,67 @@ const CustomerDashboard: React.FC = () => {
   });
 
   return (
-    <Box sx={{ width: "100%", p: { xs: 2, sm: 3 }, boxSizing: "border-box" }}>
-      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 2, mb: 2 }}>
-        <Typography variant="h5" sx={{ fontWeight: 700 }}>
-          Customer Dashboard
-          {isFetching && !isLoading && (
-            <Typography component="span" variant="caption" sx={{ ml: 1, color: "text.secondary" }}>
-              (updating…)
-            </Typography>
-          )}
-        </Typography>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-          <Button variant="outlined" startIcon={<HelpOutlineIcon />} sx={headerBtnSx} disabled>
-            Help
-          </Button>
-          <Button variant="outlined" startIcon={<AddIcon />} sx={headerBtnSx} onClick={() => navigate(`${CUSTOMERS_BASE}/new`)}>
-            Add Customer
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<PointOfSaleIcon />}
-            onClick={() => navigate("/pos/sales/new")}
-            sx={{ textTransform: "none", fontWeight: 600, bgcolor: "var(--pallet-blue)", "&:hover": { bgcolor: "var(--pallet-main-blue)" } }}
-          >
-            New Sale
-          </Button>
-        </Box>
-      </Box>
+    <DashboardPage sx={{ maxWidth: 1600 }}>
+      <DashboardHero
+        title="Customers"
+        subtitle="Manage customers, credit sales, and collect outstanding payments"
+        gradient="linear-gradient(135deg, #0f172a 0%, #1d4ed8 50%, #60a5fa 100%)"
+        isLive
+        isFetching={isFetching}
+        lastUpdated={isFetching ? "updating…" : "synced"}
+        actions={
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+            <Button
+              variant="outlined"
+              startIcon={<AddIcon />}
+              onClick={() => navigate(`${CUSTOMERS_BASE}/new`)}
+              sx={{
+                ...modernHeaderBtnSx,
+                color: "#fff",
+                borderColor: "rgba(255,255,255,0.35)",
+                bgcolor: "rgba(255,255,255,0.08)",
+                "&:hover": { bgcolor: "rgba(255,255,255,0.16)", borderColor: "#fff" },
+              }}
+            >
+              Add Customer
+            </Button>
+            <DashboardHeroButton startIcon={<PointOfSaleIcon />} onClick={() => navigate("/pos/sales/new")}>
+              New Sale
+            </DashboardHeroButton>
+          </Box>
+        }
+      />
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Manage customers and receivables. Use <strong>New Sale</strong> to bill a selected customer at the register.
-      </Alert>
+      <SummaryCardsRow>
+        <ModernSummaryCard
+          label="Customers"
+          description="Total registered"
+          value={summary.total_customers}
+          accent="#2563eb"
+          icon={<PeopleIcon />}
+          loading={isLoading}
+        />
+        <ModernSummaryCard
+          label="Debtors"
+          description="With outstanding balance"
+          value={summary.debtor_count}
+          accent="#d97706"
+          icon={<WarningAmberIcon />}
+          loading={isLoading}
+          highlight={summary.debtor_count > 0}
+        />
+        <ModernSummaryCard
+          label="Receivables"
+          description="Total credit outstanding"
+          value={isLoading ? "—" : formatDashboardRs(summary.total_receivables)}
+          accent="#dc2626"
+          icon={<AccountBalanceWalletIcon />}
+          loading={isLoading}
+          highlight={summary.total_receivables > 0}
+        />
+      </SummaryCardsRow>
 
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mb: 3 }}>
-        <Box sx={summaryCardSx}>
-          <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase" }}>customers</Typography>
-          <Typography variant="body2" color="text.secondary">Total count</Typography>
-          <Typography variant="h5" sx={{ fontWeight: 700, mt: 0.5 }}>{isLoading ? "—" : summary.total_customers}</Typography>
-        </Box>
-        <Box sx={summaryCardSx}>
-          <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase" }}>receivables</Typography>
-          <Typography variant="body2" color="text.secondary">Outstanding balance</Typography>
-          <Typography variant="h5" sx={{ fontWeight: 700, mt: 0.5, color: "var(--pallet-blue)" }}>
-            {isLoading ? "—" : formatDashboardRs(summary.total_receivables)}
-          </Typography>
-        </Box>
-      </Box>
-
-      <Paper variant="outlined" sx={{ p: 2, mb: 2, bgcolor: "#f8fafc" }}>
+      <DashboardFilterPanel>
         <Grid container spacing={2}>
           <Grid item xs={12} sm={4}>
             <FormControl size="small" fullWidth>
@@ -153,7 +180,9 @@ const CustomerDashboard: React.FC = () => {
               <Select label="Branch" value={location} onChange={(e) => setLocation(e.target.value)}>
                 <MenuItem value="all">All</MenuItem>
                 {locations.map((loc) => (
-                  <MenuItem key={loc} value={loc}>{loc}</MenuItem>
+                  <MenuItem key={loc} value={loc}>
+                    {loc}
+                  </MenuItem>
                 ))}
               </Select>
             </FormControl>
@@ -180,57 +209,75 @@ const CustomerDashboard: React.FC = () => {
             </FormControl>
           </Grid>
         </Grid>
-      </Paper>
+      </DashboardFilterPanel>
 
       {isError && (
-        <Typography color="error" sx={{ mb: 2 }}>{getFriendlyErrorMessage(error, "Failed to load customers")}</Typography>
+        <Typography color="error" sx={{ mb: 2 }}>
+          {getFriendlyErrorMessage(error, "Failed to load customers")}
+        </Typography>
       )}
 
-      <TableContainer component={Paper} elevation={0} sx={{ border: "1px solid #e5e7eb", borderRadius: 1 }}>
-        <Table size="small" stickyHeader>
-          <TableHead sx={{ bgcolor: "#f3f4f6" }}>
-            <TableRow>
-              <TableCell sx={{ fontWeight: 700 }}>Customer ID</TableCell>
-              <TableCell sx={{ fontWeight: 700 }}>Name</TableCell>
-              <TableCell sx={{ fontWeight: 700 }}>Contact</TableCell>
-              <TableCell sx={{ fontWeight: 700 }}>Branch</TableCell>
-              <TableCell align="right" sx={{ fontWeight: 700 }}>Credit Limit</TableCell>
-              <TableCell align="right" sx={{ fontWeight: 700 }}>Net Balance</TableCell>
-              <TableCell align="center" sx={{ fontWeight: 700 }}>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {isLoading ? (
+      <ModernTableContainer>
+        <TableContainer>
+          <Table size="small" stickyHeader>
+            <TableHead>
               <TableRow>
-                <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
-                  <CircularProgress size={28} sx={{ color: "var(--pallet-blue)" }} />
+                <TableCell sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>Customer ID</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>Name</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>Contact</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>Branch</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>
+                  Credit Limit
+                </TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>
+                  Net Balance
+                </TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700, bgcolor: "#f8fafc" }}>
+                  Actions
                 </TableCell>
               </TableRow>
-            ) : paginated.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} align="center" sx={{ py: 4, color: "text.secondary" }}>
-                  No customers for the selected filters.
-                </TableCell>
-              </TableRow>
-            ) : (
-              paginated.map((c) => (
-                <TableRow key={c.id} hover>
-                  <TableCell sx={{ fontWeight: 600 }}>{c.customer_id}</TableCell>
-                  <TableCell>{c.customer_name}</TableCell>
-                  <TableCell>{c.contact_no}</TableCell>
-                  <TableCell>{c.location ?? c.inventory_location ?? "—"}</TableCell>
-                  <TableCell align="right">{formatDashboardRs(c.credit_limit)}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 600 }}>{formatDashboardRs(c.net_balance)}</TableCell>
-                  <TableCell align="center">
-                    <IconButton size="small" onClick={(e) => { setRowMenuAnchor(e.currentTarget); setMenuCustomer(c); }}>
-                      <MoreHorizIcon />
-                    </IconButton>
+            </TableHead>
+            <TableBody>
+              {isLoading ? (
+                <TableRow>
+                  <TableCell colSpan={7} align="center" sx={{ py: 5 }}>
+                    <CircularProgress size={28} sx={{ color: "var(--pallet-blue)" }} />
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : paginated.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} align="center" sx={{ py: 5, color: "text.secondary" }}>
+                    No customers for the selected filters.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                paginated.map((c) => (
+                  <TableRow key={c.id} hover sx={{ "&:last-child td": { borderBottom: 0 } }}>
+                    <TableCell sx={{ fontWeight: 700, color: "#1e40af" }}>{c.customer_id}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>{c.customer_name}</TableCell>
+                    <TableCell>{c.contact_no}</TableCell>
+                    <TableCell>{c.location ?? c.inventory_location ?? "—"}</TableCell>
+                    <TableCell align="right">{formatDashboardRs(c.credit_limit)}</TableCell>
+                    <TableCell align="right">
+                      <BalanceChip amount={c.net_balance} />
+                    </TableCell>
+                    <TableCell align="center">
+                      <IconButton
+                        size="small"
+                        onClick={(e) => {
+                          setRowMenuAnchor(e.currentTarget);
+                          setMenuCustomer(c);
+                        }}
+                      >
+                        <MoreHorizIcon />
+                      </IconButton>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
         {!isLoading && customers.length > 0 && (
           <TablePagination
             component="div"
@@ -238,17 +285,51 @@ const CustomerDashboard: React.FC = () => {
             page={page}
             onPageChange={(_, p) => setPage(p)}
             rowsPerPage={rowsPerPage}
-            onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(parseInt(e.target.value, 10));
+              setPage(0);
+            }}
             rowsPerPageOptions={[10, 25, 50, 100]}
           />
         )}
-      </TableContainer>
+      </ModernTableContainer>
 
-      <Menu anchorEl={rowMenuAnchor} open={Boolean(rowMenuAnchor)} onClose={() => { setRowMenuAnchor(null); setMenuCustomer(null); }}>
-        <MenuItem onClick={() => { if (menuCustomer) { savePosSelectedCustomer(menuCustomer); navigate(buildPosSaleUrl(menuCustomer.id)); } setRowMenuAnchor(null); }}>
-          <PointOfSaleIcon fontSize="small" sx={{ mr: 1 }} /> New sale
+      <Menu
+        anchorEl={rowMenuAnchor}
+        open={Boolean(rowMenuAnchor)}
+        onClose={() => {
+          setRowMenuAnchor(null);
+          setMenuCustomer(null);
+        }}
+        PaperProps={{ sx: { borderRadius: 2.5, minWidth: 180, boxShadow: "0 12px 40px rgba(15,23,42,0.12)" } }}
+      >
+        <MenuItem
+          onClick={() => {
+            if (menuCustomer) setPaymentCustomer(menuCustomer);
+            setRowMenuAnchor(null);
+            setMenuCustomer(null);
+          }}
+          disabled={!menuCustomer || (menuCustomer?.net_balance ?? 0) <= 0}
+        >
+          <PaymentsIcon fontSize="small" sx={{ mr: 1, color: "#059669" }} /> Receive payment
         </MenuItem>
-        <MenuItem onClick={() => { if (menuCustomer) navigate(`${CUSTOMERS_BASE}/${menuCustomer.id}/edit`); setRowMenuAnchor(null); }}>
+        <MenuItem
+          onClick={() => {
+            if (menuCustomer) {
+              savePosSelectedCustomer(menuCustomer);
+              navigate(buildPosSaleUrl(menuCustomer.id));
+            }
+            setRowMenuAnchor(null);
+          }}
+        >
+          <PointOfSaleIcon fontSize="small" sx={{ mr: 1, color: "#2563eb" }} /> New sale
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (menuCustomer) navigate(`${CUSTOMERS_BASE}/${menuCustomer.id}/edit`);
+            setRowMenuAnchor(null);
+          }}
+        >
           <EditIcon fontSize="small" sx={{ mr: 1 }} /> Edit
         </MenuItem>
         <MenuItem
@@ -274,7 +355,19 @@ const CustomerDashboard: React.FC = () => {
         onConfirm={deleteConfirm.confirm}
         loading={deleteMutation.isPending}
       />
-    </Box>
+
+      <CustomerReceivePaymentDialog
+        open={Boolean(paymentCustomer)}
+        customer={paymentCustomer}
+        onClose={() => setPaymentCustomer(null)}
+        onSuccess={(result) => {
+          invalidatePosQueries(queryClient);
+          enqueueSnackbar(`Payment recorded — new balance ${formatDashboardRs(result.new_balance)}`, {
+            variant: "success",
+          });
+        }}
+      />
+    </DashboardPage>
   );
 };
 

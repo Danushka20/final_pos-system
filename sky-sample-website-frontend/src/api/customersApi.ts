@@ -46,6 +46,7 @@ export interface CustomersListResponse {
   customers: Customer[];
   summary: {
     total_customers: number;
+    debtor_count: number;
     total_receivables: number;
   };
   locations: string[];
@@ -85,6 +86,9 @@ export type CustomerPayload = {
   customer_discount?: number;
   advance_payment?: number;
   advance_payment_notes?: string | null;
+  apply_advance_on_update?: boolean;
+  payment_received?: number;
+  payment_received_notes?: string | null;
 };
 
 export type CustomerOrderBy =
@@ -110,7 +114,7 @@ export async function getCustomers(
   });
   return {
     customers: res.data.data,
-    summary: res.data.summary ?? { total_customers: 0, total_receivables: 0 },
+    summary: res.data.summary ?? { total_customers: 0, debtor_count: 0, total_receivables: 0 },
     locations: res.data.filters?.locations ?? ["Main Location"],
   };
 }
@@ -145,4 +149,27 @@ export async function updateCustomer(
 
 export async function deleteCustomer(id: number): Promise<void> {
   await axios.delete(`/api/customers/${id}`);
+}
+
+export type ReceiveCustomerPaymentPayload = {
+  amount: number;
+  payment_method?: string;
+  notes?: string;
+  location?: string;
+};
+
+export type ReceiveCustomerPaymentResult = {
+  customer: Customer;
+  payment_received: number;
+  previous_balance: number;
+  new_balance: number;
+  payment_method: string;
+};
+
+export async function receiveCustomerPayment(
+  id: number,
+  payload: ReceiveCustomerPaymentPayload
+): Promise<ReceiveCustomerPaymentResult> {
+  const res = await axios.post(`/api/customers/${id}/receive-payment`, payload);
+  return res.data.data;
 }

@@ -10,6 +10,17 @@ export default defineConfig(({ mode }) => {
   return {
     base: basePath,
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('/src/views/POS/')) {
+              return 'pos';
+            }
+          },
+        },
+      },
+    },
     server: {
       // Optional: leave VITE_API_BASE_URL empty and use relative /api via proxy
       proxy: {

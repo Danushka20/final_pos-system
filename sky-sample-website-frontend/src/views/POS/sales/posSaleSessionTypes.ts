@@ -52,6 +52,7 @@ export interface PosSaleSession {
   applicableOffers: SalesPosApplicableOffer[];
   allowPriceSwitch: boolean;
   allowWholesalePrice: boolean;
+  allowEditSellingPrice: boolean;
   salesPriceMode: PosSalesPriceMode;
   showBothPricesOnCards: boolean;
   showOffers: boolean;
@@ -82,6 +83,7 @@ export interface PosSaleSession {
   cartQtyForItem: (itemId: number) => number;
   handleCatalogSearchSubmit: () => void;
   setLineQty: (key: string, rawQty: number) => void;
+  setLineUnitPrice: (key: string, rawPrice: number) => void;
   updateLineQty: (key: string, delta: number) => void;
   handlePaymentSelect: (method: PosPaymentMethod) => void;
   handleComplete: () => void;

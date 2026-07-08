@@ -1,15 +1,31 @@
 import React, { Suspense, useMemo } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router";
-import MainLayout from "./components/Layout/MainLayout";
+import AppShellLayout from "./components/Layout/AppShellLayout";
 import PageLoader from "./components/PageLoader";
 import useCurrentUser from "./hooks/useCurrentUser";
 import SubscriptionGuard from "./components/SubscriptionGuard";
 import { PermissionKeys } from "./views/Administration/SectionList";
-import PermissionDenied from "./components/PermissionDenied";
+import { guardedElement, guardedPage } from "./routing/routeGuards";
 import { useQuery } from "@tanstack/react-query";
 import { User, getCurrentUser, isAuthenticated } from "./api/userApi";
 import { LOGIN_PATH } from "./config/appPaths";
 import BackendConfigGate from "./components/BackendConfigGate";
+import {
+  loadPosCustomers,
+  loadPosDashboard,
+  loadPosExpenses,
+  loadPosInventory,
+  loadPosItems,
+  loadPosOffers,
+  loadPosPayments,
+  loadPosPurchasing,
+  loadPosRepair,
+  loadPosReports,
+  loadPosSales,
+  loadPosSettings,
+  loadPosShipping,
+  loadPosSuppliers,
+} from "./routing/posRouteChunks";
 
 //Login Page
 const LoginPage = React.lazy(() => import("./views/LoginPage/LoginPage"));
@@ -24,21 +40,21 @@ const RegistrationPage = React.lazy(
   () => import("./views/RegistrationPage/RegistrationPage")
 );
 
-//POS System
-const POSDashboard = React.lazy(() => import("./views/POS/Dashboard"));
-const POSSales = React.lazy(() => import("./views/POS/Sales"));
-const POSPayments = React.lazy(() => import("./views/POS/Payments"));
-const POSExpenses = React.lazy(() => import("./views/POS/Expenses"));
-const POSCustomers = React.lazy(() => import("./views/POS/Customers"));
-const POSItems = React.lazy(() => import("./views/POS/Items"));
-const POSInventory = React.lazy(() => import("./views/POS/Inventory"));
-const POSPurchasing = React.lazy(() => import("./views/POS/Purchasing"));
-const POSSuppliers = React.lazy(() => import("./views/POS/Suppliers"));
-const POSShipping = React.lazy(() => import("./views/POS/Shipping"));
-const POSOffers = React.lazy(() => import("./views/POS/Offers"));
-const POSRepair = React.lazy(() => import("./views/POS/Repair"));
-const POSReports = React.lazy(() => import("./views/POS/Reports/index"));
-const POSSettings = React.lazy(() => import("./views/POS/Settings/index"));
+//POS System (shared loaders enable prefetch + single POS bundle)
+const POSDashboard = React.lazy(loadPosDashboard);
+const POSSales = React.lazy(loadPosSales);
+const POSPayments = React.lazy(loadPosPayments);
+const POSExpenses = React.lazy(loadPosExpenses);
+const POSCustomers = React.lazy(loadPosCustomers);
+const POSItems = React.lazy(loadPosItems);
+const POSInventory = React.lazy(loadPosInventory);
+const POSPurchasing = React.lazy(loadPosPurchasing);
+const POSSuppliers = React.lazy(loadPosSuppliers);
+const POSShipping = React.lazy(loadPosShipping);
+const POSOffers = React.lazy(loadPosOffers);
+const POSRepair = React.lazy(loadPosRepair);
+const POSReports = React.lazy(loadPosReports);
+const POSSettings = React.lazy(loadPosSettings);
 
 //Administration
 const UserTable = React.lazy(() => import("./views/Administration/UserTable"));
@@ -80,22 +96,6 @@ const ChemicalDashboard = React.lazy(
 const Autocomplete = React.lazy(
   () => import("./views/Components/Autocomplete")
 );
-
-function withLayout(Layout: any, Component: any, restrictAccess = false) {
-  return (
-    <Layout>
-      <Suspense
-        fallback={
-          <>
-            <PageLoader />
-          </>
-        }
-      >
-        {restrictAccess ? <PermissionDenied /> : <Component />}
-      </Suspense>
-    </Layout>
-  );
-}
 
 function withoutLayout(Component: React.LazyExoticComponent<any>) {
   return (
@@ -150,220 +150,134 @@ const AppRoutes = () => {
         <Route path="/home" element={<Navigate to="/pos/dashboard" replace />} />
         <Route element={<ProtectedRoute />}>
         <Route element={<SubscriptionGuard />}>
-        {/* Insight (protected routes below) */}
+        <Route element={<AppShellLayout />}>
 
         {/* POS System */}
         <Route path="/pos" element={<Navigate to="/pos/dashboard" replace />} />
         <Route path="/pos/" element={<Navigate to="/pos/dashboard" replace />} />
-        <Route
-          path="/pos/dashboard"
-          element={withLayout(MainLayout, POSDashboard)}
-        />
-        <Route
-          path="/pos/sales/*"
-          element={withLayout(MainLayout, POSSales)}
-        />
-        <Route
-          path="/pos/payments/*"
-          element={withLayout(MainLayout, POSPayments)}
-        />
-        <Route
-          path="/pos/expenses/*"
-          element={withLayout(MainLayout, POSExpenses)}
-        />
-        <Route
-          path="/pos/customers/*"
-          element={withLayout(MainLayout, POSCustomers)}
-        />
-        <Route
-          path="/pos/items/*"
-          element={withLayout(MainLayout, POSItems)}
-        />
-        <Route
-          path="/pos/inventory/*"
-          element={withLayout(MainLayout, POSInventory)}
-        />
-        <Route
-          path="/pos/purchasing/*"
-          element={withLayout(MainLayout, POSPurchasing)}
-        />
-        <Route
-          path="/pos/suppliers/*"
-          element={withLayout(MainLayout, POSSuppliers)}
-        />
-        <Route
-          path="/pos/shipping/*"
-          element={withLayout(MainLayout, POSShipping)}
-        />
-        <Route
-          path="/pos/offers/*"
-          element={withLayout(MainLayout, POSOffers)}
-        />
-        <Route
-          path="/pos/repair/*"
-          element={withLayout(MainLayout, POSRepair)}
-        />
-        <Route
-          path="/pos/reports/*"
-          element={withLayout(MainLayout, POSReports)}
-        />
-        <Route
-          path="/pos/settings/*"
-          element={withLayout(MainLayout, POSSettings)}
-        />
+        <Route path="/pos/dashboard" element={<POSDashboard />} />
+        <Route path="/pos/sales/*" element={<POSSales />} />
+        <Route path="/pos/payments/*" element={<POSPayments />} />
+        <Route path="/pos/expenses/*" element={<POSExpenses />} />
+        <Route path="/pos/customers/*" element={<POSCustomers />} />
+        <Route path="/pos/items/*" element={<POSItems />} />
+        <Route path="/pos/inventory/*" element={<POSInventory />} />
+        <Route path="/pos/purchasing/*" element={<POSPurchasing />} />
+        <Route path="/pos/suppliers/*" element={<POSSuppliers />} />
+        <Route path="/pos/shipping/*" element={<POSShipping />} />
+        <Route path="/pos/offers/*" element={<POSOffers />} />
+        <Route path="/pos/repair/*" element={<POSRepair />} />
+        <Route path="/pos/reports/*" element={<POSReports />} />
+        <Route path="/pos/settings/*" element={<POSSettings />} />
 
         {/* Admin Controller */}
         <Route
           path="/admin/users"
-          element={withLayout(
-            MainLayout,
-            UserTable,
-            !userPermissionObject?.[PermissionKeys.INSIGHT_VIEW]
-          )}
+          element={guardedPage(userPermissionObject?.[PermissionKeys.INSIGHT_VIEW], UserTable)}
         />
         <Route
           path="/admin/access-management"
-          element={withLayout(
-            MainLayout,
-            AccessManagementTable,
-            !userPermissionObject?.[PermissionKeys.ADMIN_USERS_VIEW]
-          )}
+          element={guardedPage(userPermissionObject?.[PermissionKeys.ADMIN_USERS_VIEW], AccessManagementTable)}
         />
 
         {/* Design - Components */}
         <Route
           path="/components/accordion-divider"
-          element={withLayout(
-            MainLayout,
-            AccordionAndDividers,
-            !userPermissionObject?.[
-              PermissionKeys.COMPONENTS_ACCORDION_DIVIDER_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.COMPONENTS_ACCORDION_DIVIDER_VIEW],
+            AccordionAndDividers
           )}
         />
         <Route
           path="/components/image-designs"
-          element={withLayout(
-            MainLayout,
-            ImageDesigns,
-            !userPermissionObject?.[
-              PermissionKeys.COMPONENTS_IMAGE_DESIGNS_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.COMPONENTS_IMAGE_DESIGNS_VIEW],
+            ImageDesigns
           )}
         />
         <Route
           path="/components/tab-panels"
-          element={withLayout(
-            MainLayout,
-            TabPanel,
-            !userPermissionObject?.[PermissionKeys.COMPONENTS_TAB_PANEL_VIEW]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.COMPONENTS_TAB_PANEL_VIEW],
+            TabPanel
           )}
         />
         <Route
           path="/components/under-development"
-          element={withLayout(
-            MainLayout,
-            UnderDevelopment,
-            !userPermissionObject?.[
-              PermissionKeys.COMPONENTS_UNDER_DEVELOPMENT_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.COMPONENTS_UNDER_DEVELOPMENT_VIEW],
+            UnderDevelopment
           )}
         />
 
         {/* Design - Input Fields */}
         <Route
           path="/input-fields/autocomplete"
-          element={withLayout(
-            MainLayout,
-            Autocomplete,
-            !userPermissionObject?.[
-              PermissionKeys.INPUT_FIELDS_AUTOCOMPLETE_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.INPUT_FIELDS_AUTOCOMPLETE_VIEW],
+            Autocomplete
           )}
         />
         <Route
           path="/input-fields/textfield"
-          element={withLayout(
-            MainLayout,
-            TextField,
-            !userPermissionObject?.[
-              PermissionKeys.INPUT_FIELDS_TEXT_FIELDS_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.INPUT_FIELDS_TEXT_FIELDS_VIEW],
+            TextField
           )}
         />
         <Route
           path="/input-fields/date-pickers"
-          element={withLayout(
-            MainLayout,
-            DatePickers,
-            !userPermissionObject?.[
-              PermissionKeys.INPUT_FIELDS_DATE_PICKERS_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.INPUT_FIELDS_DATE_PICKERS_VIEW],
+            DatePickers
           )}
         />
         <Route
           path="/input-fields/other-inputs"
-          element={withLayout(
-            MainLayout,
-            OtherInputs,
-            !userPermissionObject?.[
-              PermissionKeys.INPUT_FIELDS_OTHER_INPUTS_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.INPUT_FIELDS_OTHER_INPUTS_VIEW],
+            OtherInputs
           )}
         />
 
         {/* chemical management */}
         <Route
           path="/chemical-mng/dashboard"
-          element={withLayout(
-            MainLayout,
-            ChemicalDashboard,
-            !userPermissionObject?.[PermissionKeys.CHEMICAL_MNG_DASHBOARD_VIEW]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.CHEMICAL_MNG_DASHBOARD_VIEW],
+            ChemicalDashboard
           )}
         />
         <Route
           path="/chemical-mng/chemical-requests"
-          element={withLayout(
-            MainLayout,
-            ChemicalRequestTable,
-            !userPermissionObject?.[
-              PermissionKeys.CHEMICAL_MNG_REQUEST_REGISTER_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.CHEMICAL_MNG_REQUEST_REGISTER_VIEW],
+            ChemicalRequestTable
           )}
         />
         <Route
           path="/chemical-mng/purchase-inventory"
-          element={withLayout(
-            MainLayout,
-            ChemicalPurchaseInventoryTable,
-            !userPermissionObject?.[
-              PermissionKeys.CHEMICAL_MNG_PURCHASE_INVENTORY_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.CHEMICAL_MNG_PURCHASE_INVENTORY_VIEW],
+            ChemicalPurchaseInventoryTable
           )}
         />
         <Route
           path="/chemical-mng/transaction"
-          element={withLayout(
-            MainLayout,
-            ChemicalTransactionTable,
-            !userPermissionObject?.[
-              PermissionKeys.CHEMICAL_MNG_TRANSACTION_VIEW
-            ]
+          element={guardedPage(
+            userPermissionObject?.[PermissionKeys.CHEMICAL_MNG_TRANSACTION_VIEW],
+            ChemicalTransactionTable
           )}
         />
         <Route
           path="/chemical-mng/assigned-tasks"
-          element={withLayout(
-            MainLayout,
-            () => {
-              return <ChemicalRequestTable isAssignedTasks={true} />;
-            },
-            !userPermissionObject?.[
-              PermissionKeys.CHEMICAL_MNG_ASSIGNED_TASKS_VIEW
-            ]
+          element={guardedElement(
+            userPermissionObject?.[PermissionKeys.CHEMICAL_MNG_ASSIGNED_TASKS_VIEW],
+            <ChemicalRequestTable isAssignedTasks={true} />
           )}
         />
         </Route>
+      </Route>
       </Route>
       </Route>
     </Routes>

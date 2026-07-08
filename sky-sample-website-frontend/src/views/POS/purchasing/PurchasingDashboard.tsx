@@ -24,6 +24,7 @@ import {
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import { format, startOfDay } from "date-fns";
 import AddIcon from "@mui/icons-material/Add";
+import ReplayIcon from "@mui/icons-material/Replay";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
@@ -36,7 +37,7 @@ import { invalidatePosQueries } from "../../../utils/invalidatePosQueries";
 import { useSnackbar } from "notistack";
 import { deletePurchase, getPurchases, type Purchase } from "../../../api/purchasesApi";
 import { getFriendlyErrorMessage } from "../../../utils/getFriendlyErrorMessage";
-import { DEFAULT_PURCHASE_TYPE } from "./purchaseConstants";
+import { DEFAULT_PURCHASE_TYPE, PURCHASE_TYPE_PURCHASE, PURCHASE_TYPE_RETURN, canReturnPurchase, isReturnPurchase, purchaseTypeLabel } from "./purchaseConstants";
 import { PURCHASES_BASE } from "./purchaseFormUtils";
 import PurchasingDashboardTableRow from "./PurchasingDashboardTableRow";
 import { formatDashboardRs, headerBtnSx, summaryCardSx } from "../shared/dashboardShared";
@@ -69,17 +70,44 @@ const PurchasingDashboard: React.FC = () => {
   });
 
   const purchases = data?.purchases ?? [];
+  const returnedPurchaseIds = useMemo(
+    () => new Set(data?.returned_purchase_ids ?? []),
+    [data?.returned_purchase_ids]
+  );
+  const purchasesWithReturnFlags = useMemo(
+    () =>
+      purchases.map((purchase) => ({
+        ...purchase,
+        has_return: purchase.has_return === true || returnedPurchaseIds.has(purchase.id),
+        has_partial_return:
+          purchase.has_partial_return === true ||
+          (purchase.return_status === "partial" && !returnedPurchaseIds.has(purchase.id)),
+      })),
+    [purchases, returnedPurchaseIds]
+  );
+  const displayedPurchases = useMemo(() => {
+    if (purchaseType === PURCHASE_TYPE_RETURN) {
+      return purchasesWithReturnFlags.filter((row) => isReturnPurchase(row.purchase_type));
+    }
+    if (purchaseType === PURCHASE_TYPE_PURCHASE) {
+      return purchasesWithReturnFlags.filter((row) => !isReturnPurchase(row.purchase_type));
+    }
+    if (purchaseType === "all") {
+      return purchasesWithReturnFlags;
+    }
+    return purchasesWithReturnFlags.filter((row) => String(row.purchase_type ?? "") === purchaseType);
+  }, [purchasesWithReturnFlags, purchaseType]);
   const summary = data?.summary ?? { total_purchases: 0, total_purchase_amount: 0 };
   const purchaseTypes = data?.purchase_types ?? [DEFAULT_PURCHASE_TYPE];
   const locations = data?.locations ?? ["Main Location"];
 
   const paginatedPurchases = useMemo(() => {
     const start = page * rowsPerPage;
-    return purchases.slice(start, start + rowsPerPage);
-  }, [purchases, page, rowsPerPage]);
+    return displayedPurchases.slice(start, start + rowsPerPage);
+  }, [displayedPurchases, page, rowsPerPage]);
   const branchSummary = useMemo(() => {
     const byBranch = new Map<string, { count: number; amount: number }>();
-    for (const row of purchases) {
+    for (const row of displayedPurchases) {
       const key = row.location || "Unknown";
       const curr = byBranch.get(key) ?? { count: 0, amount: 0 };
       curr.count += 1;
@@ -93,7 +121,7 @@ const PurchasingDashboard: React.FC = () => {
         amount: vals.amount,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [purchases]);
+  }, [displayedPurchases]);
 
   const periodLabel =
     dateFrom && dateTo
@@ -107,9 +135,24 @@ const PurchasingDashboard: React.FC = () => {
   }, [purchaseType, location, dateFromStr, dateToStr]);
 
   useEffect(() => {
-    const maxPage = Math.max(0, Math.ceil(purchases.length / rowsPerPage) - 1);
+    const maxPage = Math.max(0, Math.ceil(displayedPurchases.length / rowsPerPage) - 1);
     if (page > maxPage) setPage(maxPage);
-  }, [purchases.length, page, rowsPerPage]);
+  }, [displayedPurchases.length, page, rowsPerPage]);
+
+  const navigateToReturn = (purchase: Purchase) => {
+    if (!canReturnPurchase(purchase)) {
+      enqueueSnackbar(
+        purchase.has_return
+          ? "This invoice has been fully returned."
+          : "Nothing left to return on this invoice.",
+        { variant: "warning" }
+      );
+      return;
+    }
+    navigate(`${PURCHASES_BASE}/new?type=return&sourcePurchaseId=${purchase.id}`, {
+      state: { returnFromPurchase: purchase },
+    });
+  };
 
   const deleteMutation = useMutation({
     mutationFn: deletePurchase,
@@ -145,6 +188,14 @@ const PurchasingDashboard: React.FC = () => {
         </Typography>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
           <Button variant="outlined" startIcon={<HelpOutlineIcon />} sx={headerBtnSx} disabled>Help</Button>
+          <Button
+            variant="outlined"
+            startIcon={<ReplayIcon />}
+            sx={{ ...headerBtnSx, color: "error.main", borderColor: "#e57373" }}
+            onClick={() => navigate(`${PURCHASES_BASE}/new?type=return`)}
+          >
+            Purchase Return
+          </Button>
           <Button variant="outlined" startIcon={<AddIcon />} sx={headerBtnSx} onClick={() => navigate(`${PURCHASES_BASE}/new`)}>Add Purchase</Button>
         </Box>
       </Box>
@@ -216,7 +267,7 @@ const PurchasingDashboard: React.FC = () => {
               <InputLabel>Purchase Type</InputLabel>
               <Select label="Purchase Type" value={purchaseType} onChange={(e) => setPurchaseType(e.target.value)}>
                 <MenuItem value="all">All</MenuItem>
-                {purchaseTypes.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+                {purchaseTypes.map((t) => <MenuItem key={t} value={t}>{purchaseTypeLabel(t)}</MenuItem>)}
               </Select>
             </FormControl>
           </Grid>
@@ -260,6 +311,7 @@ const PurchasingDashboard: React.FC = () => {
                 <PurchasingDashboardTableRow
                   key={row.id}
                   purchase={row}
+                  onReturn={navigateToReturn}
                   onOpenMenu={(e, purchase) => {
                     setRowMenuAnchor(e.currentTarget);
                     setMenuPurchase(purchase);
@@ -269,10 +321,10 @@ const PurchasingDashboard: React.FC = () => {
             )}
           </TableBody>
         </Table>
-        {!isLoading && purchases.length > 0 && (
+        {!isLoading && displayedPurchases.length > 0 && (
           <TablePagination
             component="div"
-            count={purchases.length}
+            count={displayedPurchases.length}
             page={page}
             onPageChange={(_, p) => setPage(p)}
             rowsPerPage={rowsPerPage}
@@ -284,6 +336,16 @@ const PurchasingDashboard: React.FC = () => {
 
       <Menu anchorEl={rowMenuAnchor} open={Boolean(rowMenuAnchor)} onClose={() => { setRowMenuAnchor(null); setMenuPurchase(null); }}>
         <MenuItem onClick={() => { if (menuPurchase) navigate(`${PURCHASES_BASE}/${menuPurchase.id}/edit`); setRowMenuAnchor(null); }}><EditIcon fontSize="small" sx={{ mr: 1 }} /> Edit</MenuItem>
+        <MenuItem
+          disabled={!menuPurchase || !canReturnPurchase(menuPurchase)}
+          onClick={() => {
+            if (!menuPurchase) return;
+            setRowMenuAnchor(null);
+            navigateToReturn(menuPurchase);
+          }}
+        >
+          <ReplayIcon fontSize="small" sx={{ mr: 1 }} /> Return purchase
+        </MenuItem>
         <MenuItem
           disabled={!menuPurchase || printActionBusy}
           onClick={async () => {

@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $invoice_id
  * @property int|null $supplier_id
  * @property string|null $supplier_name
+ * @property int|null $returned_from_purchase_id
  * @property string|null $sub_total
  * @property string|null $discount
  * @property string|null $amount
@@ -32,6 +33,7 @@ class Purchase extends Model
         'invoice_id',
         'supplier_id',
         'supplier_name',
+        'returned_from_purchase_id',
         'sub_total',
         'discount',
         'amount',

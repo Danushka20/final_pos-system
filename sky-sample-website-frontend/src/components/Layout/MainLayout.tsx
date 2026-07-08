@@ -90,7 +90,7 @@ interface Props {
   children: React.ReactNode;
 }
 
-export default function MainLayout({ children }: Props) {
+export default React.memo(function MainLayout({ children }: Props) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -261,4 +261,4 @@ export default function MainLayout({ children }: Props) {
       </Main>
     </Box>
   );
-}
+});

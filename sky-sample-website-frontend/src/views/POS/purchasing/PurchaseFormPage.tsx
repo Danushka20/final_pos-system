@@ -39,14 +39,7 @@ import PurchaseLineItemsSection, {
   linesToPayload,
   type PurchaseLineDraft,
 } from "./PurchaseLineItemsSection";
-import { DEFAULT_PURCHASE_TYPE, NET_TERMS_OPTIONS } from "./purchaseConstants";
-import {
-  emptyPurchaseForm,
-  formatPurchaseRs,
-  PURCHASES_BASE,
-  resolvePurchaseSupplierName,
-} from "./purchaseFormUtils";
-import { WALK_IN_SUPPLIER_LABEL } from "./purchaseConstants";
+import { DEFAULT_PURCHASE_TYPE, NET_TERMS_OPTIONS, purchaseTypeLabel, WALK_IN_SUPPLIER_LABEL } from "./purchaseConstants";
 import BranchLocationSelect from "../../../components/BranchLocationSelect";
 import { useBranchLocations } from "../../../hooks/useBranchLocations";
 import { setActiveLocation } from "../../../utils/posActiveLocation";
@@ -63,6 +56,12 @@ import {
   buildDraftPurchaseInvoice,
   printPurchaseInvoiceAsync,
 } from "./purchaseReceiptPrint";
+import {
+  emptyPurchaseForm,
+  formatPurchaseRs,
+  PURCHASES_BASE,
+  resolvePurchaseSupplierName,
+} from "./purchaseFormUtils";
 
 const pageSx = {
   width: "100%",
@@ -462,7 +461,7 @@ const PurchaseFormPage: React.FC = () => {
                       notched
                     >
                       {purchaseTypes.map((t) => (
-                        <MenuItem key={t} value={t}>{t}</MenuItem>
+                        <MenuItem key={t} value={t}>{purchaseTypeLabel(t)}</MenuItem>
                       ))}
                     </Select>
                   </FormControl>
@@ -595,7 +594,7 @@ const PurchaseFormPage: React.FC = () => {
                     >
                       {purchaseTypes.map((t) => (
                         <MenuItem key={t} value={t}>
-                          {t}
+                          {purchaseTypeLabel(t)}
                         </MenuItem>
                       ))}
                     </Select>

@@ -121,6 +121,8 @@ class ActivityLogService
      */
     public function logUserCreation(int $createdUserId, array $userData): void
     {
+        unset($userData['password'], $userData['new_password']);
+
         $this->activityLogRepository->create([
             'user_id' => Auth::id(),
             'action' => 'create',
@@ -137,6 +139,8 @@ class ActivityLogService
      */
     public function logUserUpdate(int $userId, array $oldData, array $newData): void
     {
+        unset($oldData['password'], $newData['password'], $newData['new_password'], $newData['old_password']);
+
         $changes = [];
         foreach ($newData as $key => $value) {
             if (isset($oldData[$key]) && $oldData[$key] !== $value) {
@@ -220,5 +224,86 @@ class ActivityLogService
             'user_agent' => request()->userAgent(),
             'changes' => $changes,
         ]);
+    }
+
+    public function getPaginatedForUser(\App\Models\User $user, int $perPage = 15)
+    {
+        $this->assertCanViewActivityLogs($user);
+
+        return $this->activityLogRepository->getAllForUserIds($this->companyUserIds($user), $perPage);
+    }
+
+    public function getRecentForUser(\App\Models\User $user, int $limit = 50)
+    {
+        $this->assertCanViewActivityLogs($user);
+
+        return $this->activityLogRepository->getRecentForUserIds($this->companyUserIds($user), $limit);
+    }
+
+    public function getByIdForUser(\App\Models\User $user, int $id)
+    {
+        $this->assertCanViewActivityLogs($user);
+
+        return $this->activityLogRepository->getByIdForUserIds($id, $this->companyUserIds($user));
+    }
+
+    public function getForUserIdScoped(\App\Models\User $user, int $targetUserId, int $limit = 50)
+    {
+        $this->assertCanViewActivityLogs($user);
+
+        return $this->activityLogRepository->getForUserScoped(
+            $targetUserId,
+            $this->companyUserIds($user),
+            $limit
+        );
+    }
+
+    public function getForModelScoped(\App\Models\User $user, string $modelType, int $modelId, int $limit = 50)
+    {
+        $this->assertCanViewActivityLogs($user);
+
+        return $this->activityLogRepository->getForModelScoped(
+            $modelType,
+            $modelId,
+            $this->companyUserIds($user),
+            $limit
+        );
+    }
+
+    public function getByActionForUser(\App\Models\User $user, string $action, int $limit = 50)
+    {
+        $this->assertCanViewActivityLogs($user);
+
+        return $this->activityLogRepository->getByActionForUserIds(
+            $action,
+            $this->companyUserIds($user),
+            $limit
+        );
+    }
+
+    private function assertCanViewActivityLogs(\App\Models\User $user): void
+    {
+        if (!$this->permissionService->canManageUsers($user)) {
+            throw new \Exception('You do not have permission to view activity logs.');
+        }
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function companyUserIds(\App\Models\User $user): array
+    {
+        $companyId = $user->company_id;
+        if (!$companyId) {
+            return [(int) $user->id];
+        }
+
+        $ids = \App\Models\User::where('company_id', $companyId)->pluck('id')->all();
+        $ownerIds = \App\Models\Company::where('id', $companyId)
+            ->whereNotNull('user_id')
+            ->pluck('user_id')
+            ->all();
+
+        return array_values(array_unique(array_merge($ids, $ownerIds, [(int) $user->id])));
     }
 }

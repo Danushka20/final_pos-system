@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Branch;
+use App\Models\Customer;
 use App\Models\Employee;
 use App\Models\Expense;
 use App\Models\PosPayment;
@@ -24,6 +25,8 @@ class PaymentService
 
     public const SOURCE_SALE = 'sale';
 
+    public const SOURCE_CUSTOMER_PAYMENT = 'customer_payment';
+
     private const DEFAULT_PAYMENT_TYPES = ['1008', '1009', '1010'];
 
     private const DEFAULT_PAYMENT_METHODS = [
@@ -35,7 +38,7 @@ class PaymentService
         'Online',
     ];
 
-    private const DEFAULT_RECEIPT_TYPES = ['Sale', 'Return', 'Credit Note', 'Advance', 'Purchase', 'Salary', 'Expense'];
+    private const DEFAULT_RECEIPT_TYPES = ['Sale', 'Return', 'Credit Note', 'Advance', 'Purchase', 'Salary', 'Expense', 'Customer Payment'];
 
     public static function defaultPaymentMethods(): array
     {
@@ -101,21 +104,31 @@ class PaymentService
             $summaryQuery->whereDate('payment_date', '<=', $dateTo);
         }
 
-        $receivedQuery = (clone $summaryQuery)
-            ->where('source_type', self::SOURCE_SALE)
-            ->where(function ($q) {
-                $q->whereRaw('LOWER(COALESCE(receipt_type, "")) != ?', ['return'])
-                    ->orWhereNull('receipt_type');
+        $receivedQuery = (clone $summaryQuery)->where(function ($q) {
+            $q->where(function ($saleIncome) {
+                $saleIncome->where('source_type', self::SOURCE_SALE)
+                    ->where(function ($sub) {
+                        $sub->whereRaw('LOWER(COALESCE(receipt_type, "")) != ?', ['return'])
+                            ->orWhereNull('receipt_type');
+                    });
+            })->orWhere(function ($purchaseRefund) {
+                $purchaseRefund->where('source_type', self::SOURCE_PURCHASE)
+                    ->whereRaw('LOWER(COALESCE(receipt_type, "")) = ?', ['return']);
             });
+        });
         $paidOutQuery = (clone $summaryQuery)->where(function ($q) {
-            $q->whereIn('source_type', [
-                self::SOURCE_PURCHASE,
-                self::SOURCE_EXPENSE,
-                self::SOURCE_SALARY,
-            ])->orWhere(function ($sub) {
-                $sub->where('source_type', self::SOURCE_SALE)
-                    ->whereRaw('LOWER(receipt_type) = ?', ['return']);
-            });
+            $q->where(function ($paidOut) {
+                $paidOut->where('source_type', self::SOURCE_PURCHASE)
+                    ->where(function ($sub) {
+                        $sub->whereRaw('LOWER(COALESCE(receipt_type, "")) != ?', ['return'])
+                            ->orWhereNull('receipt_type');
+                    });
+            })
+                ->orWhereIn('source_type', [self::SOURCE_EXPENSE, self::SOURCE_SALARY])
+                ->orWhere(function ($sub) {
+                    $sub->where('source_type', self::SOURCE_SALE)
+                        ->whereRaw('LOWER(receipt_type) = ?', ['return']);
+                });
         });
 
         return [
@@ -145,11 +158,16 @@ class PaymentService
     public function syncFromPurchase(Purchase $purchase): void
     {
         $amount = round((float) $purchase->amount, 2);
-        if ($amount <= 0) {
+        $paymentMethod = strtolower(trim((string) ($purchase->payment_method
+            ?: $this->paymentMethodFromNetTerms($purchase->net_terms))));
+
+        if ($amount <= 0 || $paymentMethod === 'credit') {
             $this->deleteBySource($purchase->company_id, self::SOURCE_PURCHASE, $purchase->id);
 
             return;
         }
+
+        $isReturn = PurchaseService::isPurchaseReturn($purchase->purchase_type);
 
         PosPayment::updateOrCreate(
             [
@@ -162,12 +180,14 @@ class PaymentService
                 'location' => $purchase->location ?: 'Main Location',
                 'payment_date' => $purchase->purchase_date,
                 'sales_no' => $purchase->invoice_id,
-                'receipt_type' => 'Purchase',
+                'receipt_type' => $isReturn ? 'Return' : 'Purchase',
                 'payment_method' => $purchase->payment_method
                     ?: $this->paymentMethodFromNetTerms($purchase->net_terms),
                 'discount' => round((float) $purchase->discount, 2),
                 'paid_amount' => $amount,
-                'notes' => 'Auto from purchase '.$purchase->invoice_id,
+                'notes' => $isReturn
+                    ? 'Auto from purchase return '.$purchase->invoice_id
+                    : 'Auto from purchase '.$purchase->invoice_id,
             ]
         );
     }
@@ -238,6 +258,60 @@ class PaymentService
         );
     }
 
+    public function recordCustomerPayment(
+        Customer $customer,
+        float $amount,
+        string $paymentMethod,
+        ?string $notes = null,
+        ?string $location = null,
+    ): PosPayment {
+        $paidAmount = round($amount, 2);
+        if ($paidAmount <= 0) {
+            throw new Exception('Payment amount must be greater than zero.');
+        }
+
+        $companyId = (int) $customer->company_id;
+        $salesNo = $this->getNextCustomerPaymentNo($companyId);
+        $customerName = $customer->customer_name
+            ?: $customer->business_name
+            ?: $customer->first_name
+            ?: 'Customer';
+
+        return PosPayment::create([
+            'company_id' => $companyId,
+            'source_type' => self::SOURCE_CUSTOMER_PAYMENT,
+            'source_id' => $customer->id,
+            'payment_type' => '1008',
+            'location' => $location ?: ($customer->inventory_location ?: $customer->location ?: 'Main Location'),
+            'payment_date' => now()->toDateString(),
+            'sales_no' => $salesNo,
+            'receipt_type' => 'Customer Payment',
+            'payment_method' => $paymentMethod ?: 'Cash',
+            'discount' => 0,
+            'paid_amount' => $paidAmount,
+            'notes' => $notes ?: 'Credit payment from '.$customerName,
+        ]);
+    }
+
+    public function getNextCustomerPaymentNo(int $companyId): string
+    {
+        $max = PosPayment::where('company_id', $companyId)
+            ->where('sales_no', 'like', 'CRP-%')
+            ->get()
+            ->map(function (PosPayment $p) {
+                if (preg_match('/CRP-(\d+)/', (string) $p->sales_no, $m)) {
+                    return (int) $m[1];
+                }
+
+                return 0;
+            })
+            ->max();
+
+        $next = ((int) $max) + 1;
+
+        return 'CRP-'.str_pad((string) max(1, $next), 4, '0', STR_PAD_LEFT);
+    }
+
     public function syncFromExpense(Expense $expense): void
     {
         $paidAmount = round((float) $expense->amount - (float) $expense->discount, 2);
@@ -284,6 +358,7 @@ class PaymentService
             self::SOURCE_SALARY => 'employee salary',
             self::SOURCE_EXPENSE => 'an expense',
             self::SOURCE_SALE => 'a sale',
+            self::SOURCE_CUSTOMER_PAYMENT => 'a customer credit payment',
             default => 'another record',
         };
     }
@@ -295,7 +370,7 @@ class PaymentService
         if ($payment->source_type) {
             throw new Exception(
                 'This payment is linked to '.$this->sourceTypeLabel($payment->source_type).
-                '. Update the original record to change amounts.'
+                '. Update or delete the original record instead.'
             );
         }
 
@@ -318,7 +393,16 @@ class PaymentService
 
     public function deleteForUser(User $user, int $id): void
     {
-        $this->findForUser($user, $id)->delete();
+        $payment = $this->findForUser($user, $id);
+
+        if ($payment->source_type) {
+            throw new Exception(
+                'This payment is linked to '.$this->sourceTypeLabel($payment->source_type).
+                '. Update or delete the original record instead.'
+            );
+        }
+
+        $payment->delete();
     }
 
     public function getNextSalesNoForUser(User $user): string
@@ -477,10 +561,20 @@ class PaymentService
             && strtolower(trim((string) $payment->receipt_type)) === 'return';
     }
 
+    private function isPurchaseReturnPayment(PosPayment $payment): bool
+    {
+        return $payment->source_type === self::SOURCE_PURCHASE
+            && strtolower(trim((string) $payment->receipt_type)) === 'return';
+    }
+
     private function paymentDirection(PosPayment $payment): string
     {
         if ($this->isSalesReturnPayment($payment)) {
             return 'Paid Out';
+        }
+
+        if ($this->isPurchaseReturnPayment($payment)) {
+            return 'Income';
         }
 
         if ($payment->source_type === self::SOURCE_SALE) {
@@ -498,6 +592,10 @@ class PaymentService
     {
         if ($this->isSalesReturnPayment($payment)) {
             return 'Sales return';
+        }
+
+        if ($this->isPurchaseReturnPayment($payment)) {
+            return 'Purchase return';
         }
 
         return match ($payment->source_type) {
